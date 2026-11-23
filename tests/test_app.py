@@ -44,6 +44,7 @@ class TestOptions:
         assert a.verbose == 0
         assert a.readme_section is None
         assert a.group_gap == 3.0
+        assert a.register == "fourier"
         for name in BOOLEANS:
             assert getattr(a, name) is False
 
@@ -60,6 +61,11 @@ class TestOptions:
         assert a.black_percentile == 1.0
         assert a.white_percentile == 99.0
         assert a.verbose == 2
+
+    def test_register_choices(self, capsys):
+        assert App(["--register", "none"]).args.register == "none"
+        with pytest.raises(SystemExit):
+            App(["--register", "bilinear"])
 
     @pytest.mark.parametrize("name", BOOLEANS)
     def test_boolean_forms(self, name):
@@ -258,6 +264,16 @@ class TestRun:
         assert not (tmp_path / "m1_inv.tif").exists()
         assert not (tmp_path / "m3_inv.tif").exists()
         assert "moved" in caplog.text
+
+    def test_registers_small_shift(self, tmp_path, captures, synthetic, caplog):
+        moved = np.roll(synthetic.negative, 1, axis=0)
+        frames = [("r0.RW2", None), ("r1.RW2", moved)]
+        _burst(captures, synthetic, tmp_path, frames)
+        assert _run(tmp_path, *[str(tmp_path / n) for n, _ in frames]) == 0
+        assert not (tmp_path / "r1_inv.tif").exists()
+        args = ["--register", "none", "--overwrite", *[str(tmp_path / n) for n, _ in frames]]
+        assert _run(tmp_path, *args) == 0
+        assert (tmp_path / "r1_inv.tif").is_file()
 
     def test_dry_run_shows_groups(self, tmp_path, captures, synthetic, capsys):
         names = [f"b{i}.RW2" for i in range(3)]

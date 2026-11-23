@@ -25,16 +25,32 @@ class FrameStack:
     Averaging N captures cuts sensor noise by the square root of N, but
     only if the film didn't move between them: a shift blurs the average.
     So each frame is compared with the first before it is added. Frames
-    that moved more than MAX_SHIFT pixels, or that don't match at all
-    (the film was advanced, or it is a different picture), are refused,
-    and the caller starts a new stack with them.
+    that don't match at all (the film was advanced, or it is a different
+    picture) are refused, and the caller starts a new stack with them.
+
+    With register="none", frames are added as they are, and frames that
+    moved more than MAX_SHIFT pixels are refused. With register="fourier",
+    each frame is first shifted onto the first by the measured sub-pixel
+    shift, using a phase ramp on its Fourier transform; that keeps all
+    detail up to Nyquist (bilinear resampling would lose more than the
+    shift does), but wraps a strip of up to MAX_REGISTER pixels around
+    the edges and can ring at hard edges. Frames that moved more than
+    MAX_REGISTER pixels are refused.
     """
 
-    MAX_SHIFT = 0.5  # pixels
+    class Error(Exception):
+        """Raised for a bad registration mode."""
+
+    MODES = ("none", "fourier")
+    MAX_SHIFT = 0.5  # pixels, without registration
+    MAX_REGISTER = 2.0  # pixels, with registration
     MIN_MATCH = 0.9  # correlation after alignment below this: not the same picture
     REGION = 1024  # compare a central square at most this size
 
-    def __init__(self, first: np.ndarray) -> None:
+    def __init__(self, first: np.ndarray, register: str = "none") -> None:
+        if register not in self.MODES:
+            raise self.Error(f"unknown registration {register!r}; use one of {self.MODES}")
+        self.register = register
         self._sum = first.astype(np.float32)
         self._ref = self._signature(first)
         self.count = 1
@@ -116,14 +132,32 @@ class FrameStack:
         if coef < self.MIN_MATCH:
             self.last_reason = f"doesn't match the first frame (correlation {coef:.2f})"
             return False
-        if max(abs(dy), abs(dx)) > self.MAX_SHIFT:
+        limit = self.MAX_REGISTER if self.register == "fourier" else self.MAX_SHIFT
+        if max(abs(dy), abs(dx)) > limit:
             self.last_reason = f"moved {dy:+.1f}, {dx:+.1f} pixels from the first frame"
             return False
+        if self.register == "fourier":
+            img = self.fourier_shift(img, -dy, -dx)
         self._sum += img
         self.count += 1
         self.shifts.append((dy, dx))
         self.last_reason = ""
         return True
+
+    @staticmethod
+    def fourier_shift(img: np.ndarray, dy: float, dx: float) -> np.ndarray:
+        """Return img (H x W x C) moved by (dy, dx) pixels, by a phase ramp.
+
+        Content leaving one edge comes back at the opposite edge.
+        """
+        h, w = img.shape[:2]
+        ramp = np.exp(
+            -2j * np.pi * (np.fft.fftfreq(h)[:, None] * dy + np.fft.rfftfreq(w)[None, :] * dx)
+        )
+        out = np.empty(img.shape, dtype=np.float32)
+        for c in range(img.shape[2]):
+            out[..., c] = np.fft.irfft2(np.fft.rfft2(img[..., c]) * ramp, s=(h, w))
+        return out
 
     def mean(self) -> np.ndarray:
         return self._sum / np.float32(self.count)
