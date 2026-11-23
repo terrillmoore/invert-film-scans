@@ -148,7 +148,7 @@ Options:
   previous one are averaged. Default: 3. `0` turns averaging off. Reading the
   capture times needs exiftool.
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
-  each capture onto the first by the measured sub-pixel shift; `none` adds
+  each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
@@ -170,8 +170,10 @@ The blank frame is skipped if it also appears in the list of negatives, so
 
 Before a capture is added to an average, the program checks that it lines up
 with the first capture of its group. If the film moved more than 2 pixels
-(half a pixel with `--register none`), or the capture shows a different
-picture, it starts a new output of its own and the program says so.
+(1 pixel with `--register plain`), or the capture shows a different picture,
+the program stops with an error naming the capture: either the grouping by
+time went wrong or something moved, and both need a look before the run
+goes on.
 
 With `--register fourier`, each capture is moved onto the first by a phase
 ramp on its Fourier transform. That keeps all detail up to the sensor's
