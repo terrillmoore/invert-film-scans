@@ -78,12 +78,12 @@ def _noisy(img: np.ndarray, seed: int, noise: float = 0.01) -> np.ndarray:
     return np.clip(img * (1 + noise * rng.standard_normal(img.shape)), 0, 1).astype(np.float32)
 
 
-def _shifted(img: np.ndarray, dy: float, dx: float) -> np.ndarray:
+def _shifted(img: np.ndarray, dy: float, dx: float, clip: bool = True) -> np.ndarray:
     out = np.empty_like(img)
     for c in range(3):
         f = fourier_shift(np.fft.fft2(img[..., c]), (dy, dx))
         out[..., c] = np.fft.ifft2(f).real
-    return np.clip(out, 0, 1)
+    return np.clip(out, 0, 1) if clip else out
 
 
 class TestFrameStack:
@@ -123,3 +123,49 @@ class TestFrameStack:
         stack = FrameStack(synthetic.negative)
         assert not stack.add(synthetic.negative[:-2])
         assert "size" in stack.last_reason
+
+
+class TestRegistration:
+    """With register="fourier", captures are shifted onto the first."""
+
+    def test_default_is_no_registration(self, synthetic):
+        assert FrameStack(synthetic.negative).register == "none"
+
+    def test_rejects_unknown_mode(self, synthetic):
+        with pytest.raises(FrameStack.Error):
+            FrameStack(synthetic.negative, register="bilinear")
+
+    def test_registered_mean_is_sharper(self, synthetic):
+        # Not clipped: clipping the ringing at the clipped sprocket holes
+        # would make the shift irreversible, which isn't what is tested here.
+        truth = synthetic.negative
+        shifts = [(0.0, 0.0), (0.45, -0.1), (-0.4, 0.2), (0.3, 0.35)]
+        frames = [_shifted(truth, dy, dx, clip=False) for dy, dx in shifts]
+        plain = FrameStack(frames[0])
+        reg = FrameStack(frames[0], register="fourier")
+        for f in frames[1:]:
+            assert plain.add(f)
+            assert reg.add(f)
+        inner = (slice(8, -8), slice(8, -8))  # away from the wrapped edges
+        err_plain = np.abs(plain.mean() - truth)[inner].mean()
+        err_reg = np.abs(reg.mean() - truth)[inner].mean()
+        assert err_reg < 0.25 * err_plain
+
+    def test_records_shifts(self, synthetic):
+        stack = FrameStack(synthetic.negative, register="fourier")
+        assert stack.add(_shifted(synthetic.negative, 0.6, 0.0))
+        dy, dx = stack.shifts[1]
+        assert dy == pytest.approx(0.6, abs=0.07)
+        assert dx == pytest.approx(0.0, abs=0.07)
+
+    def test_accepts_shift_beyond_plain_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier")
+        assert stack.add(_shifted(_noisy(synthetic.negative, 2), 1.2, 0.0))
+        assert stack.count == 2
+
+    def test_refuses_shift_beyond_register_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier")
+        assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 3.0, 0.0))
+        assert "moved" in stack.last_reason

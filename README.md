@@ -147,6 +147,9 @@ Options:
 - `--group-gap SECONDS`: captures taken within this many seconds of the
   previous one are averaged. Default: 3. `0` turns averaging off. Reading the
   capture times needs exiftool.
+- `--register MODE`: how averaged captures are lined up. `fourier` shifts
+  each capture onto the first by the measured sub-pixel shift; `none` adds
+  them as they are. Default: `fourier`.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
 - `--readme`: print this README and exit.
@@ -166,9 +169,15 @@ The blank frame is skipped if it also appears in the list of negatives, so
 `invert-film-scans -b _1010756.RW2 *.RW2` works.
 
 Before a capture is added to an average, the program checks that it lines up
-with the first capture of its group. If the film moved more than half a pixel,
-or the capture shows a different picture, it starts a new output of its own
-and the program says so.
+with the first capture of its group. If the film moved more than 2 pixels
+(half a pixel with `--register none`), or the capture shows a different
+picture, it starts a new output of its own and the program says so.
+
+With `--register fourier`, each capture is moved onto the first by a phase
+ramp on its Fourier transform. That keeps all detail up to the sensor's
+Nyquist frequency, where bilinear resampling would lose more than the shift
+does. Pixels shifted off one edge come back at the opposite edge, and hard
+edges such as clipped sprocket holes can ring by a pixel or two.
 <!-- invert-film-scans:usage:end -->
 
 ## What the messages mean
@@ -203,7 +212,8 @@ of clipping in any channel.
    balance or tone curve. Densities must come from the sensor's own channels;
    a color matrix mixes the channels before the log and distorts hues after
    inversion. Repeated captures of one negative are checked for movement
-   (phase correlation, refined to about 0.05 pixel) and averaged.
+   (phase correlation, refined to about 0.05 pixel), shifted onto the first
+   capture, and averaged.
 2. A smooth surface (a degree-6 polynomial in the log of each channel) is
    fitted to the blank frame, leaving out the gate, sprocket holes and a margin
    around them.
@@ -231,8 +241,8 @@ Terry Moore
 
 ### Status
 
-2026-11-16: Version 0.2. Averages repeated captures; the rebate check looks
-at variation along each edge. Tested on Panasonic GX85 captures of 35 mm C-41
+2026-11-23: Version 0.3. Lines up repeated captures by sub-pixel shift
+before averaging them (`--register`). Tested on Panasonic GX85 captures of 35 mm C-41
 film.
 
 ### License
