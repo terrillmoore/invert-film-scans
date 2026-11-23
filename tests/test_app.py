@@ -63,7 +63,7 @@ class TestOptions:
         assert a.verbose == 2
 
     def test_register_choices(self, capsys):
-        assert App(["--register", "none"]).args.register == "none"
+        assert App(["--register", "plain"]).args.register == "plain"
         with pytest.raises(SystemExit):
             App(["--register", "bilinear"])
 
@@ -254,26 +254,21 @@ class TestRun:
         for i in range(3):
             assert (tmp_path / f"b{i}_inv.tif").is_file()
 
-    def test_moved_frame_starts_new_output(self, tmp_path, captures, synthetic, caplog):
+    def test_moved_frame_stops_the_run(self, tmp_path, captures, synthetic):
         moved = np.roll(synthetic.negative, 3, axis=0)
         frames = [("m0.RW2", None), ("m1.RW2", None), ("m2.RW2", moved), ("m3.RW2", moved)]
         _burst(captures, synthetic, tmp_path, frames)
-        assert _run(tmp_path, *[str(tmp_path / n) for n, _ in frames]) == 0
-        assert (tmp_path / "m0_inv.tif").is_file()
-        assert (tmp_path / "m2_inv.tif").is_file()
-        assert not (tmp_path / "m1_inv.tif").exists()
-        assert not (tmp_path / "m3_inv.tif").exists()
-        assert "moved" in caplog.text
+        with pytest.raises(App.Error, match="m2.RW2.*moved"):
+            _run(tmp_path, *[str(tmp_path / n) for n, _ in frames])
+        assert not list(tmp_path.glob("*_inv.tif"))
 
-    def test_registers_small_shift(self, tmp_path, captures, synthetic, caplog):
+    def test_registers_small_shift(self, tmp_path, captures, synthetic, capsys):
         moved = np.roll(synthetic.negative, 1, axis=0)
         frames = [("r0.RW2", None), ("r1.RW2", moved)]
         _burst(captures, synthetic, tmp_path, frames)
         assert _run(tmp_path, *[str(tmp_path / n) for n, _ in frames]) == 0
+        assert "2 frames" in capsys.readouterr().out
         assert not (tmp_path / "r1_inv.tif").exists()
-        args = ["--register", "none", "--overwrite", *[str(tmp_path / n) for n, _ in frames]]
-        assert _run(tmp_path, *args) == 0
-        assert (tmp_path / "r1_inv.tif").is_file()
 
     def test_dry_run_shows_groups(self, tmp_path, captures, synthetic, capsys):
         names = [f"b{i}.RW2" for i in range(3)]

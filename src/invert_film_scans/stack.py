@@ -24,11 +24,19 @@ class FrameStack:
 
     Averaging N captures cuts sensor noise by the square root of N, but
     only if the film didn't move between them: a shift blurs the average.
-    So each frame is compared with the first before it is added. Frames
-    that don't match at all (the film was advanced, or it is a different
-    picture) are refused, and the caller starts a new stack with them.
+    So each frame is compared with the first before it is added, and
+    frames that don't match (the film was advanced, or it is a different
+    picture) are refused.
 
-    With register="none", frames are added as they are, and frames that
+    The match test is the height of the phase-correlation peak in standard
+    deviations of the rest of the correlation surface. Noise lowers the
+    correlation of two captures of a dense, low-detail negative to 0.7 or
+    so, but the peak still stands far above the noise: 80 to 160 on 1024 px
+    squares of real captures, against 9 to 12 for adjacent negatives (fixed
+    patterns common to every capture, such as the falloff, keep that above
+    chance).
+
+    With register="plain", frames are added as they are, and frames that
     moved more than MAX_SHIFT pixels are refused. With register="fourier",
     each frame is first shifted onto the first by the measured sub-pixel
     shift, using a phase ramp on its Fourier transform; that keeps all
@@ -41,13 +49,14 @@ class FrameStack:
     class Error(Exception):
         """Raised for a bad registration mode."""
 
-    MODES = ("none", "fourier")
-    MAX_SHIFT = 0.5  # pixels, without registration
-    MAX_REGISTER = 2.0  # pixels, with registration
-    MIN_MATCH = 0.9  # correlation after alignment below this: not the same picture
+    MODES = ("fourier", "plain")
+    MAX_SHIFT = 1.0  # pixels, plain
+    MAX_REGISTER = 2.0  # pixels, fourier
+    MIN_PEAK = 30.0  # correlation peak / surface noise below this: not the same picture
+    PEAK_EXCLUDE = 5  # pixels around the peak left out of the surface noise
     REGION = 1024  # compare a central square at most this size
 
-    def __init__(self, first: np.ndarray, register: str = "none") -> None:
+    def __init__(self, first: np.ndarray, register: str = "plain") -> None:
         if register not in self.MODES:
             raise self.Error(f"unknown registration {register!r}; use one of {self.MODES}")
         self.register = register
@@ -88,22 +97,24 @@ class FrameStack:
 
     @classmethod
     def _shift(cls, ref: np.ndarray, sig: np.ndarray) -> tuple[float, float, float]:
-        """Return (dy, dx, coefficient): the shift of sig relative to ref.
+        """Return (dy, dx, peak): the shift of sig relative to ref.
 
         Phase correlation finds the whole-pixel peak; the cross-power,
         upsampled 20 times around it, refines it to about 0.05 pixel.
-        The coefficient is the correlation of the two signatures after the
-        whole-pixel alignment: near 1 for repeated captures, low for a
-        different picture.
+        `peak` is the height of the phase-correlation peak above the mean
+        of the rest of the surface, in standard deviations of that rest.
         """
         product = np.fft.fft2(ref) * np.conj(np.fft.fft2(sig))
         c = np.fft.ifft2(product / (np.abs(product) + 1e-12)).real
         peak = np.array(np.unravel_index(int(c.argmax()), c.shape), dtype=np.float64)
         dims = np.array(c.shape)
+        rest = np.ones(c.shape, dtype=bool)
+        k = cls.PEAK_EXCLUDE
+        rows = (np.arange(-k, k + 1) + int(peak[0])) % c.shape[0]
+        cols = (np.arange(-k, k + 1) + int(peak[1])) % c.shape[1]
+        rest[np.ix_(rows, cols)] = False
+        height = float((c.max() - c[rest].mean()) / c[rest].std())
         peak[peak > dims // 2] -= dims[peak > dims // 2]  # shift that registers sig to ref
-
-        rolled = np.roll(sig, tuple(int(v) for v in peak), axis=(0, 1))
-        coef = float(np.corrcoef(ref.ravel(), rolled.ravel())[0, 1])
 
         factor = 20
         size = int(np.ceil(factor * 1.5))
@@ -112,13 +123,14 @@ class FrameStack:
         fine = np.abs(np.conj(cls._upsampled_dft(np.conj(product), size, factor, tuple(offsets))))
         fpeak = np.array(np.unravel_index(int(fine.argmax()), fine.shape), dtype=np.float64)
         register = peak + (fpeak - center) / factor
-        return float(-register[0]), float(-register[1]), coef
+        return float(-register[0]), float(-register[1]), height
 
     @classmethod
     def measure_shift(cls, ref: np.ndarray, img: np.ndarray) -> tuple[float, float, float]:
-        """Return (dy, dx, coefficient): how far img is shifted from ref.
+        """Return (dy, dx, peak): how far img is shifted from ref.
 
-        Shift in pixels; the coefficient is near 1 for the same picture.
+        Shift in pixels; `peak` (see _shift) is above MIN_PEAK for the same
+        picture.
         """
         return cls._shift(cls._signature(ref), cls._signature(img))
 
@@ -128,9 +140,12 @@ class FrameStack:
         if img.shape != self._sum.shape:
             self.last_reason = f"size {img.shape} differs from {self._sum.shape}"
             return False
-        dy, dx, coef = self._shift(self._ref, self._signature(img))
-        if coef < self.MIN_MATCH:
-            self.last_reason = f"doesn't match the first frame (correlation {coef:.2f})"
+        dy, dx, peak = self._shift(self._ref, self._signature(img))
+        if peak < self.MIN_PEAK:
+            self.last_reason = (
+                f"doesn't match the first frame (correlation peak {peak:.0f} times "
+                f"the noise; same picture needs {self.MIN_PEAK:.0f})"
+            )
             return False
         limit = self.MAX_REGISTER if self.register == "fourier" else self.MAX_SHIFT
         if max(abs(dy), abs(dx)) > limit:
