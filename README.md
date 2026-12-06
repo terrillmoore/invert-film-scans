@@ -244,8 +244,8 @@ Terry Moore
 ### Status
 
 2026-11-23: Version 0.3. Lines up repeated captures by sub-pixel shift
-before averaging them (`--register`). Tested on Panasonic GX85 captures of 35 mm C-41
-film.
+before averaging them (`--register`). Tested on Panasonic GX85 captures of
+35 mm C-41 film.
 
 ### License
 
