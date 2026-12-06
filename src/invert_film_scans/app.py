@@ -119,6 +119,14 @@ class App:
             help="average captures taken within this many seconds of each other "
             "(default: 3; 0 turns averaging off)",
         )
+        p.add_argument(
+            "--register",
+            choices=FrameStack.MODES,
+            default="fourier",
+            help="how to line up averaged captures: fourier shifts each onto the first "
+            f"(accepts up to {FrameStack.MAX_REGISTER:.0f} px); plain adds them as they are "
+            f"(accepts up to {FrameStack.MAX_SHIFT:.0f} px) (default: fourier)",
+        )
         p.add_argument("-v", "--verbose", action="count", default=0, help="more detail")
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         p.add_argument(
@@ -269,25 +277,18 @@ class App:
     ) -> None:
         """Average a group of captures and invert it.
 
-        A frame that doesn't line up with the first one of its stack (the
-        film moved, or it is another picture) starts a new stack, which is
-        written separately under its own name.
+        A capture that doesn't line up with the first (the film moved, or
+        it is another picture) stops the run: the grouping or the capture
+        went wrong, and splitting the group would hide that.
         """
-        stack = FrameStack(loader.load(frames[0]))
-        members = [frames[0]]
+        stack = FrameStack(loader.load(frames[0]), self.args.register)
         for src in frames[1:]:
-            img = loader.load(src)
-            if stack.add(img):
-                members.append(src)
-                continue
-            self.log.warning("%s: %s; written separately", src, stack.last_reason)
-            self._finish(stack, members, dst, flat_field, inverter, writer, exiftool)
-            dst = self._output_path(src)
-            if dst.exists() and not self.args.overwrite:
-                self.log.warning("%s: exists; skipped (use --overwrite to replace)", dst)
-            stack = FrameStack(img)
-            members = [src]
-        self._finish(stack, members, dst, flat_field, inverter, writer, exiftool)
+            if not stack.add(loader.load(src)):
+                raise self.Error(
+                    f"{src}: {stack.last_reason} of its group, {frames[0].name}; "
+                    "check the captures, or adjust --group-gap"
+                )
+        self._finish(stack, frames, dst, flat_field, inverter, writer, exiftool)
 
     def _finish(
         self,

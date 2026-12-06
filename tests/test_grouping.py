@@ -78,12 +78,38 @@ def _noisy(img: np.ndarray, seed: int, noise: float = 0.01) -> np.ndarray:
     return np.clip(img * (1 + noise * rng.standard_normal(img.shape)), 0, 1).astype(np.float32)
 
 
-def _shifted(img: np.ndarray, dy: float, dx: float) -> np.ndarray:
+def _shifted(img: np.ndarray, dy: float, dx: float, clip: bool = True) -> np.ndarray:
     out = np.empty_like(img)
     for c in range(3):
         f = fourier_shift(np.fft.fft2(img[..., c]), (dy, dx))
         out[..., c] = np.fft.ifft2(f).real
-    return np.clip(out, 0, 1)
+    return np.clip(out, 0, 1) if clip else out
+
+
+def _texture(
+    seed: int,
+    contrast: float,
+    grain: float = 0.01,
+    noise: float = 0.0,
+    noise_seed: int = 0,
+    n: int = 1024,
+) -> np.ndarray:
+    """An n x n picture around 0.06 of full scale: smooth detail plus grain.
+
+    The detail and the grain (fixed by `seed`) are the picture; `noise`
+    (fixed by `noise_seed`) differs between captures. Phase correlation
+    weights all frequencies alike, so it relies on the grain, which, like
+    real film grain, reaches high frequencies.
+    """
+    rng = np.random.default_rng(seed)
+    f2 = np.add.outer(np.fft.fftfreq(n) ** 2, np.fft.fftfreq(n) ** 2)
+    field = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n))) * np.exp(-f2 / 0.02**2)).real
+    field /= field.std()
+    img = 0.06 * np.exp(contrast * field + grain * rng.standard_normal((n, n)))
+    img = np.repeat(img[..., None], 3, axis=2)
+    if noise:
+        img = img * (1 + noise * np.random.default_rng(noise_seed).standard_normal(img.shape))
+    return np.clip(img, 0, 1).astype(np.float32)
 
 
 class TestFrameStack:
@@ -112,14 +138,84 @@ class TestFrameStack:
         assert stack.count == 1
         assert "moved" in stack.last_reason
 
-    def test_refuses_different_picture(self, synthetic):
-        stack = FrameStack(synthetic.negative)
-        other = synthetic.negative[::-1, ::-1].copy()
-        assert not stack.add(other)
+    def test_refuses_different_picture(self):
+        a = _texture(1, contrast=0.2)
+        stack = FrameStack(a)
+        assert not stack.add(_texture(2, contrast=0.2))
         assert stack.count == 1
         assert "match" in stack.last_reason
+
+    def test_accepts_noisy_low_detail_picture(self):
+        # Noise lowers the correlation of two captures to about 0.75, as on
+        # dense negatives with little detail; the peak still stands far
+        # above the surface noise.
+        a = _texture(1, contrast=0.05, noise=0.03, noise_seed=10)
+        b = _texture(1, contrast=0.05, noise=0.03, noise_seed=11)
+        _, _, peak = FrameStack.measure_shift(a, b)
+        sa, sb = FrameStack._signature(a), FrameStack._signature(b)
+        assert np.corrcoef(sa.ravel(), sb.ravel())[0, 1] < 0.85
+        assert peak > 2 * FrameStack.MIN_PEAK
+        stack = FrameStack(a)
+        assert stack.add(b)
 
     def test_refuses_different_size(self, synthetic):
         stack = FrameStack(synthetic.negative)
         assert not stack.add(synthetic.negative[:-2])
         assert "size" in stack.last_reason
+
+
+class TestRegistration:
+    """With register="fourier", captures are shifted onto the first."""
+
+    def test_default_is_plain(self, synthetic):
+        assert FrameStack(synthetic.negative).register == "plain"
+
+    def test_rejects_unknown_mode(self, synthetic):
+        with pytest.raises(FrameStack.Error):
+            FrameStack(synthetic.negative, register="bilinear")
+
+    def test_registered_mean_is_sharper(self, synthetic):
+        # Not clipped: clipping the ringing at the clipped sprocket holes
+        # would make the shift irreversible, which isn't what is tested here.
+        truth = synthetic.negative
+        shifts = [(0.0, 0.0), (0.45, -0.1), (-0.4, 0.2), (0.3, 0.35)]
+        frames = [_shifted(truth, dy, dx, clip=False) for dy, dx in shifts]
+        plain = FrameStack(frames[0], register="plain")
+        reg = FrameStack(frames[0], register="fourier")
+        for f in frames[1:]:
+            assert plain.add(f)
+            assert reg.add(f)
+        inner = (slice(8, -8), slice(8, -8))  # away from the wrapped edges
+        err_plain = np.abs(plain.mean() - truth)[inner].mean()
+        err_reg = np.abs(reg.mean() - truth)[inner].mean()
+        assert err_reg < 0.25 * err_plain
+
+    def test_records_shifts(self, synthetic):
+        stack = FrameStack(synthetic.negative, register="fourier")
+        assert stack.add(_shifted(synthetic.negative, 0.6, 0.0))
+        dy, dx = stack.shifts[1]
+        assert dy == pytest.approx(0.6, abs=0.07)
+        assert dx == pytest.approx(0.0, abs=0.07)
+
+    def test_plain_accepts_shift_below_its_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="plain")
+        assert stack.add(_shifted(_noisy(synthetic.negative, 2), 0.8, 0.0))
+
+    def test_plain_refuses_shift_beyond_its_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="plain")
+        assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 1.5, 0.0))
+        assert "moved" in stack.last_reason
+
+    def test_accepts_shift_beyond_plain_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier")
+        assert stack.add(_shifted(_noisy(synthetic.negative, 2), 1.2, 0.0))
+        assert stack.count == 2
+
+    def test_refuses_shift_beyond_register_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier")
+        assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 3.0, 0.0))
+        assert "moved" in stack.last_reason
