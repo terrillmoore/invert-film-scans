@@ -15,6 +15,8 @@
 # Notes:
 #       Checks for linter suppression annotations without explanatory comments
 #       Skips content inside fenced code blocks (``` ... ```)
+#       Runs markdownlint (through npx) on the staged content of Markdown
+#       files, with the same version as the lint-markdown job in CI
 #
 ##############################################################################
 
@@ -72,6 +74,24 @@ for file in $staged_files; do
                 done
             fi
         done < "$file"
+    fi
+done
+
+# Run markdownlint on the staged content of each Markdown file. Keep the
+# version the same as the lint-markdown job in .github/workflows.
+MARKDOWNLINT_CLI_VERSION=0.50.1
+for file in $staged_files; do
+    if [[ "$file" == *.md ]]; then
+        if ! command -v npx >/dev/null 2>&1; then
+            echo -e "${YELLOW}WARNING:${NC} npx not found; markdownlint not run on $file"
+            continue
+        fi
+        if ! out=$(git show ":$file" |
+                npx --yes "markdownlint-cli@$MARKDOWNLINT_CLI_VERSION" --stdin 2>&1); then
+            echo -e "${RED}ERROR:${NC} markdownlint found problems in $file"
+            echo "$out" | sed "s|^stdin:|  $file:|"
+            ((errors++)) || true
+        fi
     fi
 done
 

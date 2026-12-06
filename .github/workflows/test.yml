@@ -62,10 +62,11 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
+      # Same version as MARKDOWNLINT_CLI_VERSION in .githooks/pre-commit.
       - name: Install markdownlint-cli
-        run: npm install -g markdownlint-cli
+        run: npm install -g markdownlint-cli@0.50.1
 
       - name: Run markdownlint
         run: markdownlint '*.md'
