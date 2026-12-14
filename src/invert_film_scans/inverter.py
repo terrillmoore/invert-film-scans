@@ -31,16 +31,21 @@ class Inversion:
     positive: np.ndarray  # H x W x 3 float32, 0..1, gamma-encoded output values
     black: np.ndarray  # density above base mapped to black, per channel
     white: np.ndarray  # density above base mapped to white, per channel
-    base_ratio: np.ndarray | None  # rebate level / blank-frame level, per channel
-    rebate_variation_stops: float | None  # worst variation along one edge's rebate
+    base_ratio: np.ndarray  # rebate level / blank-frame level, per channel
+    rebate_variation_stops: float  # worst variation along one edge's rebate
 
 
 class Inverter:
     """Invert a negative in the density domain.
 
-    The negative's capture is divided by the blank-frame model, giving
-    transmittance relative to the base; its negative log is density
-    above base. Each channel's density is then rescaled so that the
+    The negative's capture is divided by the blank-frame model, which
+    removes the falloff of the lens and light. The frame's own rebate
+    then sets the base: dividing by the rebate's level gives
+    transmittance relative to this frame's base, and its negative log is
+    density above base. The blank's base can differ from the frame's
+    (uneven development along the roll, a different exposure), so the
+    blank supplies only the shape of the light. Each channel's density
+    is then rescaled so that the
     picture's darkest areas become 0 and its lightest become 1; the
     result is written as gamma-encoded values. This matches what
     grain2pixel and similar tools do.
@@ -59,10 +64,16 @@ class Inverter:
         """Raised for invalid settings."""
 
     ENDPOINT_GRID = 1024  # bin to about this many cells wide for endpoints
-    BASE_DENSITY = 0.013  # mean density below this is treated as clear base
+    # Mean density below this is treated as clear base. The base is the
+    # clearest rebate; the rest reads up to -log10(BASE_CANDIDATE), about
+    # 0.036, above it.
+    BASE_DENSITY = 0.04
     GATE_DENSITY = 2.0  # mean density above this is treated as the gate
     CLIP_LEVEL = 0.98
-    BASE_CANDIDATE = 0.92  # transmittance above this may be rebate
+    BASE_FLOOR = 0.7  # rebate may be this much darker than the blank
+    BASE_CEILING = 1.4  # brighter than this is a sprocket hole, not film
+    BASE_CANDIDATE = 0.92  # film this close to the clearest is rebate
+    REBATE_PERCENTILE = 90  # the clearest tiles, ignoring a few strays
     EDGE_MARGIN = 0.025  # margin around rebate and gate, fraction of width
     TILES = 8
 
@@ -84,6 +95,12 @@ class Inverter:
         clipped = (negative >= self.CLIP_LEVEL).any(-1)
         density = np.divide(negative, flat, dtype=np.float32)
         base_ratio, variation = self._base_match(density, clipped)
+        if base_ratio is None or variation is None:
+            raise self.Error(
+                "no clear rebate found along an edge of the frame; "
+                "the base can't be measured"
+            )
+        density /= base_ratio.astype(np.float32)
         np.clip(density, 1e-4, None, out=density)
         np.log10(density, out=density)
         np.negative(density, out=density)
@@ -145,28 +162,34 @@ class Inverter:
     def _base_match(
         self, transmittance: np.ndarray, clipped: np.ndarray
     ) -> tuple[np.ndarray | None, float | None]:
-        """Compare clear base (rebate) in the negative with the blank model.
+        """Find the rebate and measure it against the blank model.
 
-        In each tile, take the brightest unclipped pixels as base. If the
-        blank frame matches this frame's setup, every tile reads about the
-        same; a spread means the blank's falloff doesn't fit this frame.
+        The rebate is the clearest film in the frame. A first pass takes,
+        in each tile, the brightest half of the unclipped pixels between
+        BASE_FLOOR and BASE_CEILING of the blank; anything brighter is a
+        sprocket hole that didn't clip. The REBATE_PERCENTILE tile is the
+        reference. A second pass repeats this with only the pixels within
+        BASE_CANDIDATE of the reference in every channel, so picture
+        shadows, which are denser than the base, are left out even when
+        the blank reads darker than this frame's base.
+
+        If the blank frame's falloff fits this frame, the rebate tiles
+        read about the same; a spread along one edge means it doesn't.
         """
-        h, w, _ = transmittance.shape
-        n = self.TILES
-        th, tw = h // n, w // n
-        need = max(20, int(0.01 * th * tw))
-        tiles: dict[tuple[int, int], np.ndarray] = {}
-        for ty in range(n):
-            for tx in range(n):
-                sl = (slice(ty * th, (ty + 1) * th), slice(tx * tw, (tx + 1) * tw))
-                t = transmittance[sl]
-                ok = ~clipped[sl] & (t.min(-1) > self.BASE_CANDIDATE)
-                if ok.sum() < need:
-                    continue
-                v = t[ok]
-                g = v[:, 1]
-                top = g >= np.percentile(g, 50)
-                tiles[(ty, tx)] = np.median(v[top], 0)
+        first = self._tile_levels(transmittance, clipped, self.BASE_FLOOR, self.BASE_CEILING)
+        if not first:
+            return None, None
+        levels = np.array(list(first.values()))
+        ref = np.percentile(levels, self.REBATE_PERCENTILE, axis=0)
+        tiles = {
+            k: v * ref
+            for k, v in self._tile_levels(
+                transmittance / ref.astype(np.float32),
+                clipped,
+                self.BASE_CANDIDATE,
+                self.BASE_CEILING / ref.max(),
+            ).items()
+        }
         if not tiles:
             return None, None
         base_ratio = np.median(np.array(list(tiles.values())), 0)
@@ -176,6 +199,7 @@ class Inverter:
         # strip beside the holes), and the film moves in the holder, so only
         # variation along one strip says the blank's falloff doesn't fit.
         # Corner tiles can hold two strips, so they count for neither.
+        n = self.TILES
         inner = range(1, n - 1)
         edges = [
             [(0, i) for i in inner],
@@ -190,3 +214,32 @@ class Inverter:
                 v = float(np.log2(max(g) / min(g)))
                 variation = v if variation is None else max(variation, v)
         return base_ratio, variation
+
+    # ------------------------------------------------------------------
+    def _tile_levels(
+        self, transmittance: np.ndarray, clipped: np.ndarray, floor: float, ceiling: float
+    ) -> dict[tuple[int, int], np.ndarray]:
+        """Return the level of the brightest film in each tile.
+
+        Uses the unclipped pixels above floor in every channel and below
+        ceiling in every channel (unclipped sprocket holes), and
+        takes the median of the brightest half of them by green. Tiles
+        with too few such pixels are left out.
+        """
+        h, w, _ = transmittance.shape
+        n = self.TILES
+        th, tw = h // n, w // n
+        need = max(20, int(0.01 * th * tw))
+        found: dict[tuple[int, int], np.ndarray] = {}
+        for ty in range(n):
+            for tx in range(n):
+                sl = (slice(ty * th, (ty + 1) * th), slice(tx * tw, (tx + 1) * tw))
+                t = transmittance[sl]
+                ok = ~clipped[sl] & (t.min(-1) > floor) & (t.max(-1) < ceiling)
+                if ok.sum() < need:
+                    continue
+                v = t[ok]
+                g = v[:, 1]
+                top = g >= np.percentile(g, 50)
+                found[(ty, tx)] = np.median(v[top], 0)
+        return found

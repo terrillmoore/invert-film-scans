@@ -318,20 +318,17 @@ class App:
             f"{name} -> {dst}: black {self._fmt(result.black)}, "
             f"white {self._fmt(result.white)}"
         )
-        if result.base_ratio is not None and result.rebate_variation_stops is not None:
-            line += (
-                f", base {self._fmt(result.base_ratio)}, "
-                f"rebate varies {result.rebate_variation_stops:.3f} stop along an edge"
+        line += (
+            f", base {self._fmt(result.base_ratio)}, "
+            f"rebate varies {result.rebate_variation_stops:.3f} stop along an edge"
+        )
+        if result.rebate_variation_stops > self.VARIATION_WARNING:
+            self.log.warning(
+                "%s: rebate varies %.2f stop along an edge after correction; "
+                "the blank frame may not fit this frame's setup",
+                src,
+                result.rebate_variation_stops,
             )
-            if result.rebate_variation_stops > self.VARIATION_WARNING:
-                self.log.warning(
-                    "%s: rebate varies %.2f stop along an edge after correction; "
-                    "the blank frame may not fit this frame's setup",
-                    src,
-                    result.rebate_variation_stops,
-                )
-        else:
-            line += ", no clear rebate found"
         print(line)
 
     @staticmethod

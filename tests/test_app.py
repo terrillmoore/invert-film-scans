@@ -221,6 +221,13 @@ class TestRun:
         _run(tmp_path, str(tmp_path / "neg1.RW2"))
         assert "rebate" in caplog.text
 
+    def test_frame_without_rebate_fails(self, tmp_path, captures, synthetic, caplog):
+        neg = np.where(synthetic.holes[..., None], synthetic.negative, synthetic.negative * 0.5)
+        captures.files["neg1.RW2"] = neg.astype(np.float32)
+        assert _run(tmp_path, str(tmp_path / "neg1.RW2")) == 1
+        assert not (tmp_path / "neg1_inv.tif").exists()
+        assert "no clear rebate" in caplog.text
+
     def test_copies_metadata(self, tmp_path, captures, monkeypatch):
         calls = []
         monkeypatch.setattr(ExifTool, "check", lambda self: "exiftool")

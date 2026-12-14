@@ -26,8 +26,9 @@ in each dye layer. This program does all three, in batch, from the camera's
 raw files.
 
 It needs one extra capture per roll: a frame of blank film (processed but
-unexposed, such as the leader) shot with the same setup. That single frame
-gives both the falloff and the base color.
+unexposed, such as the leader) shot with the same setup. That frame gives the
+falloff. Each negative's own rebate gives the base color, so every frame must
+show some clear rebate.
 
 The output files carry the camera's metadata, copied from the raw file, so
 annotate-film-scans can move the camera and capture time to the scanner tags
@@ -69,9 +70,10 @@ General rules:
 - Shoot one frame of blank film from the same roll (leader, or an unexposed
   frame), with the film in the holder, at the same exposure as the negatives.
   It can be shot before or after the negatives. The film's position in the
-  holder doesn't matter: the blank supplies the falloff of the lens and light
-  and the color of the base, and the base is even across the film. Shoot a new
-  blank if you change the lens, extension, aperture, focus or light.
+  holder doesn't matter: the blank supplies only the falloff of the lens and
+  light. The base can vary along a roll (uneven development near the spool
+  end, for example), so each frame's base comes from its own rebate. Shoot a
+  new blank if you change the lens, extension, aperture, focus or light.
 - Take several captures of each negative, a second or two apart, without
   touching the camera or film: a burst, or repeated presses from the phone
   app. The program averages them, which cuts sensor noise by the square root
@@ -80,8 +82,9 @@ General rules:
   photons reach the sensor. Advance the film between negatives; that takes
   longer than the averaging gap, so the captures of different negatives stay
   apart.
-- Frame the whole negative with a little rebate around it. On Micro Four
-  Thirds that is a magnification of about 0.44 (a 39 x 29.5 mm field).
+- Frame the whole negative with a little rebate around it, along at least one
+  full edge. On Micro Four Thirds that is a magnification of about 0.44 (a 39
+  x 29.5 mm field). The program stops on a frame with no clear rebate.
 - Stop down more than you'd expect. Below 1:1 the film sees a smaller
   aperture than the f-number (f/11 at 0.44 is about f/36 as seen from the
   film), but a holder that doesn't hold the film flat needs the depth of
@@ -187,12 +190,13 @@ edges such as clipped sprocket holes can ring by a pixel or two.
 <!-- invert-film-scans:messages:start -->
 For each negative the program prints the output name, how many captures were
 averaged, the black and white points (density above base, red, green, blue),
-and two checks of the blank frame against the negative's rebate:
+and two measurements of the negative's rebate against the blank frame:
 
-- **base**: rebate level divided by the blank frame's level, per channel. Near
-  1.00 when the blank was shot in the same session at the same shutter speed.
-  A different session or shutter shows up here as a few percent; that doesn't
-  affect the result.
+- **base**: rebate level divided by the blank frame's level, per channel. The
+  program divides by this, so the rebate becomes the base for this frame. Near
+  1.00 when the blank came from film developed like this frame's and was shot
+  at the same exposure. Uneven development along the roll, or a different
+  exposure, shows here as a few percent; that doesn't affect the result.
 - **rebate varies**: how much the rebate still varies along one edge of the
   frame after the falloff correction, in stops, for the worst edge. Strips
   along different edges can differ by a fixed amount (the gap between frames,
@@ -201,7 +205,11 @@ and two checks of the blank frame against the negative's rebate:
   fit this frame, usually because the lens, extension or light changed. Shoot
   a new blank.
 
-If a frame has no clear rebate, these checks are skipped.
+If a frame has no clear rebate (nothing within 0.15 density of the blank's
+base), the program reports an error for that frame, writes no output for it,
+and goes on to the next. It finds the rebate as the clearest film in the
+frame, so it can't tell rebate from an even shadow along an edge that is as
+clear as the base.
 
 The program also warns if the blank frame's brightest film area is within 5%
 of clipping in any channel.
@@ -219,9 +227,11 @@ of clipping in any channel.
 2. A smooth surface (a degree-6 polynomial in the log of each channel) is
    fitted to the blank frame, leaving out the gate, sprocket holes and a margin
    around them.
-3. Each negative is divided by that surface. The result is transmittance
-   relative to the film base, with the falloff removed. Its negative log is
-   density above base.
+3. Each negative is divided by that surface, which removes the falloff. The
+   rebate, the clearest film in the frame, is then measured in tiles around
+   the frame, and the negative is divided by its level. The result is
+   transmittance relative to this frame's base. Its negative log is density
+   above base.
 4. Black and white points are read from the same pixels in all three channels:
    the darkest and lightest areas of the picture by mean density. Reading each
    channel's own percentiles picks different objects in each channel and gives
@@ -243,8 +253,8 @@ Terry Moore
 
 ### Status
 
-2026-11-23: Version 0.3. Lines up repeated captures by sub-pixel shift
-before averaging them (`--register`). Tested on Panasonic GX85 captures of
+2026-12-14: Version 0.4. Takes each frame's base from its own rebate; the
+blank frame supplies only the falloff. Tested on Panasonic GX85 captures of
 35 mm C-41 film.
 
 ### License
