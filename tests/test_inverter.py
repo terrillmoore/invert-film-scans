@@ -169,6 +169,14 @@ class TestInverter:
         assert (loose.white <= tight.white + 1e-6).all()
         assert (loose.black >= tight.black - 1e-6).all()
 
+    def test_white_balance_sets_channel_ratios(self, synthetic, flat):
+        own = Inverter().invert(synthetic.negative, flat)
+        balance = np.array([0.7, 1.0, 1.2])
+        result = Inverter().invert(synthetic.negative, flat, white_balance=balance)
+        assert result.white[1] == pytest.approx(own.white[1])
+        assert result.white / result.white[1] == pytest.approx(balance)
+        assert result.black == pytest.approx(own.black)
+
     def test_rejects_bad_percentiles(self):
         with pytest.raises(Inverter.Error):
             Inverter(black_percentile=60, white_percentile=40)

@@ -22,6 +22,7 @@ import sys
 from collections.abc import Sequence
 
 import numpy as np
+import tifffile
 
 from .__version__ import __version__
 from .exiftool import ExifTool
@@ -47,6 +48,11 @@ class App:
     CLIP_WARNING = 0.95  # warn if the blank's film area reaches this level
     VARIATION_WARNING = 0.05  # warn if rebate varies more than this along an edge (stops)
     NEGATIVE_SUFFIX = "_neg"  # added to names of averaged negatives
+    TIFF_SUFFIXES = (".tif", ".tiff")
+    # warn when a frame's white R/G or B/G is this far from the run's median
+    # (natural log; 0.15 is about 16%)
+    WHITE_OUTLIER = 0.15
+    WHITE_OUTLIER_MIN_FRAMES = 3
 
     def __init__(self, argv: Sequence[str] | None = None, *, _testing: bool = False) -> None:
         """Parse the command line.
@@ -72,7 +78,12 @@ class App:
             description="Invert raw camera captures of color negatives into positive TIFFs.",
             epilog="Use --readme for the full documentation.",
         )
-        p.add_argument("negatives", nargs="*", type=pathlib.Path, help="raw negatives")
+        p.add_argument(
+            "negatives",
+            nargs="*",
+            type=pathlib.Path,
+            help="raw negatives, or averaged negatives from --negative-dir",
+        )
         p.add_argument(
             "-b", "--blank", type=pathlib.Path, help="raw capture of blank film (required)"
         )
@@ -136,6 +147,15 @@ class App:
             "(default: 0, group by --group-gap)",
         )
         p.add_argument(
+            "--white-from",
+            action="append",
+            default=[],
+            type=pathlib.Path,
+            metavar="FILE",
+            help="take the white balance from this negative (raw, or from "
+            "--negative-dir); repeat to average several",
+        )
+        p.add_argument(
             "--register",
             choices=FrameStack.MODES,
             default="fourier",
@@ -182,7 +202,7 @@ class App:
         except FrameGrouper.Error as e:
             raise self.Error(str(e)) from e
 
-        for path in [a.blank, *a.negatives]:
+        for path in [a.blank, *a.negatives, *a.white_from]:
             if not path.is_file():
                 raise self.Error(f"{path}: file not found")
         exiftool = ExifTool()
@@ -216,6 +236,7 @@ class App:
         except (RawLoader.Error, FlatField.Error) as e:
             raise self.Error(f"blank frame {a.blank}: {e}") from e
         self._check_blank(flat)
+        balance = self._white_balance(loader, flat, inverter) if a.white_from else None
 
         writer = TiffWriter(IccProfile.adobe_rgb_compatible().to_bytes())
         if a.negative_dir is not None:
@@ -225,13 +246,72 @@ class App:
                 raise self.Error(f"blank frame: {e}") from e
             self._negative_writer = TiffWriter(profile.to_bytes())
         status = 0
+        whites: list[tuple[pathlib.Path, np.ndarray]] = []
         for frames, dst in jobs:
             try:
-                self._process_group(frames, dst, loader, flat, inverter, writer, exiftool)
+                white = self._process_group(
+                    frames, dst, loader, flat, inverter, writer, exiftool, balance
+                )
             except (RawLoader.Error, Inverter.Error, ExifTool.Error, OSError) as e:
                 self.log.error("%s: %s", frames[0], e)
                 status = 1
+                continue
+            if white is not None:
+                whites.append((frames[0], white))
+        if balance is None:
+            for i in self._white_outliers([w for _, w in whites]):
+                src, w = whites[i]
+                self.log.warning(
+                    "%s: white point R/G %.2f, B/G %.2f is far from the others in this run; "
+                    "the lightest area may not be neutral; re-run it with --white-from",
+                    src,
+                    w[0] / w[1],
+                    w[2] / w[1],
+                )
         return status
+
+    @classmethod
+    def _white_outliers(cls, whites: list[np.ndarray]) -> list[int]:
+        """Return the indexes of whites whose R/G or B/G is far from the median."""
+        if len(whites) < cls.WHITE_OUTLIER_MIN_FRAMES:
+            return []
+        ratios = np.log([[w[0] / w[1], w[2] / w[1]] for w in whites])
+        off = np.abs(ratios - np.median(ratios, axis=0)).max(axis=1)
+        return [int(i) for i in np.flatnonzero(off > cls.WHITE_OUTLIER)]
+
+    def _load(self, loader: RawLoader, path: pathlib.Path) -> np.ndarray:
+        """Load a raw capture, or an averaged negative written by --negative-dir."""
+        if not self._is_tiff(path):
+            return loader.load(path)
+        try:
+            data = tifffile.imread(path)
+        except (OSError, ValueError) as e:
+            raise self.Error(f"{path}: can't read TIFF: {e}") from e
+        if data.dtype != np.uint16 or data.ndim != 3 or data.shape[2] != 3:
+            raise self.Error(f"{path}: not a 16-bit RGB TIFF from --negative-dir")
+        return data.astype(np.float32) / 65535.0
+
+    def _is_tiff(self, path: pathlib.Path) -> bool:
+        return path.suffix.lower() in self.TIFF_SUFFIXES
+
+    def _white_balance(
+        self, loader: RawLoader, flat_field: FlatField, inverter: Inverter
+    ) -> np.ndarray:
+        """Average the white points' channel ratios of the --white-from frames."""
+        logs = []
+        for path in self.args.white_from:
+            try:
+                negative = self._load(loader, path)
+                result = inverter.invert(negative, flat_field.evaluate(negative.shape[:2]))
+            except (RawLoader.Error, Inverter.Error) as e:
+                raise self.Error(f"--white-from {path}: {e}") from e
+            logs.append(np.log(result.white / result.white[1]))
+        balance = np.exp(np.mean(logs, axis=0))
+        print(
+            f"white balance from {len(logs)} frames: "
+            f"R/G {balance[0]:.3f}, B/G {balance[2]:.3f}"
+        )
+        return balance
 
     def _show_readme(self) -> int:
         reader = ReadmeReader()
@@ -248,12 +328,21 @@ class App:
     def _output_path(self, src: pathlib.Path) -> pathlib.Path:
         a = self.args
         out_dir = a.output_dir if a.output_dir is not None else src.parent
-        return out_dir / f"{src.stem}{a.suffix}.tif"
+        return out_dir / f"{self._stem(src)}{a.suffix}.tif"
+
+    def _stem(self, src: pathlib.Path) -> str:
+        """Name an output after its source, without the negative's suffix."""
+        stem = src.stem
+        if self._is_tiff(src) and stem.endswith(self.NEGATIVE_SUFFIX):
+            stem = stem[: -len(self.NEGATIVE_SUFFIX)]
+        return stem
 
     def _negative_path(self, src: pathlib.Path) -> pathlib.Path | None:
         if self.args.negative_dir is None:
             return None
-        return self.args.negative_dir / f"{src.stem}{self.NEGATIVE_SUFFIX}.tif"
+        if self._is_tiff(src):
+            return None  # already an averaged negative
+        return self.args.negative_dir / f"{self._stem(src)}{self.NEGATIVE_SUFFIX}.tif"
 
     @property
     def _grouping(self) -> bool:
@@ -271,7 +360,11 @@ class App:
                 self.log.info("%s: the blank frame; skipped", src)
             elif src not in negatives:
                 negatives.append(src)
-        if self._grouping:
+        averaged = [src for src in negatives if self._is_tiff(src)]
+        negatives = [src for src in negatives if not self._is_tiff(src)]
+        if not negatives:
+            groups = []
+        elif self._grouping:
             times = exiftool.capture_times(negatives)
             for src, t in times.items():
                 if t is None:
@@ -279,6 +372,7 @@ class App:
             groups = grouper.group((src, times[src]) for src in negatives)
         else:
             groups = [[src] for src in negatives]
+        groups += [[src] for src in averaged]  # already averaged: never grouped
 
         jobs = []
         for frames in groups:
@@ -316,21 +410,22 @@ class App:
         inverter: Inverter,
         writer: TiffWriter,
         exiftool: ExifTool,
-    ) -> None:
-        """Average a group of captures and invert it.
+        balance: np.ndarray | None,
+    ) -> np.ndarray | None:
+        """Average a group of captures and invert it; return the white point.
 
         A capture that doesn't line up with the first (the film moved, or
         it is another picture) stops the run: the grouping or the capture
         went wrong, and splitting the group would hide that.
         """
-        stack = FrameStack(loader.load(frames[0]), self.args.register)
+        stack = FrameStack(self._load(loader, frames[0]), self.args.register)
         for src in frames[1:]:
-            if not stack.add(loader.load(src)):
+            if not stack.add(self._load(loader, src)):
                 raise self.Error(
                     f"{src}: {stack.last_reason} of its group, {frames[0].name}; "
                     "check the captures, or adjust --group-gap"
                 )
-        self._finish(stack, frames, dst, flat_field, inverter, writer, exiftool)
+        return self._finish(stack, frames, dst, flat_field, inverter, writer, exiftool, balance)
 
     def _finish(
         self,
@@ -341,7 +436,8 @@ class App:
         inverter: Inverter,
         writer: TiffWriter,
         exiftool: ExifTool,
-    ) -> None:
+        balance: np.ndarray | None,
+    ) -> np.ndarray | None:
         negative = stack.mean()
         del stack
         src = members[0]
@@ -353,9 +449,9 @@ class App:
                 exiftool.copy_metadata(src, neg)
             print(f"{src.name} -> {neg}")
         if not self._needed(dst):
-            return
+            return None
         flat = flat_field.evaluate(negative.shape[:2])
-        result = inverter.invert(negative, flat)
+        result = inverter.invert(negative, flat, balance)
         del negative, flat
         dst.parent.mkdir(parents=True, exist_ok=True)
         writer.write(dst, result.positive)
@@ -379,6 +475,7 @@ class App:
                 result.rebate_variation_stops,
             )
         print(line)
+        return result.white
 
     @staticmethod
     def _fmt(v: np.ndarray) -> str:
