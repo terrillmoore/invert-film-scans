@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import datetime
+import decimal
 import json
 import pathlib
 import shutil
@@ -32,16 +33,48 @@ class ExifTool:
     """
 
     class Error(Exception):
-        """Raised when exiftool is missing or fails."""
+        """Raised when exiftool is missing, too old, or fails."""
+
+    # Older versions have CVE-2026-151084.
+    MIN_VERSION = decimal.Decimal("13.68")
 
     def __init__(self, program: str = "exiftool") -> None:
         self.program = program
+        self._checked: str | ExifTool.Error | None = None
 
     def check(self) -> str:
-        """Return the path to exiftool, or raise Error."""
+        """Return the path to exiftool, or raise Error.
+
+        The first call runs `exiftool -ver` and refuses versions older
+        than MIN_VERSION; later calls return the same result without
+        running it again.
+        """
+        if self._checked is None:
+            try:
+                self._checked = self._find()
+            except self.Error as e:
+                self._checked = e
+        if isinstance(self._checked, self.Error):
+            raise self._checked
+        return self._checked
+
+    def _find(self) -> str:
         path = shutil.which(self.program)
         if path is None:
             raise self.Error(f"{self.program}: not found on PATH (install exiftool)")
+        result = subprocess.run([path, "-ver"], capture_output=True, text=True)
+        text = result.stdout.strip()
+        try:
+            version = decimal.Decimal(text)
+        except decimal.InvalidOperation:
+            version = None
+        if result.returncode != 0 or version is None or not version.is_finite():
+            raise self.Error(f"{path}: can't read exiftool version from {text!r}")
+        if version < self.MIN_VERSION:
+            raise self.Error(
+                f"{path} is exiftool {text}; this program needs "
+                f"{self.MIN_VERSION} or later (CVE-2026-151084)"
+            )
         return path
 
     def capture_times(

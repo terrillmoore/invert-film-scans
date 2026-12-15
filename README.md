@@ -37,8 +37,10 @@ as usual.
 ## Prerequisites
 
 - Python 3.13 or later, run with [uv](https://docs.astral.sh/uv/).
-- [exiftool](https://exiftool.org/), installed separately (Homebrew, apt, or
-  scoop). Needed only to copy metadata.
+- [exiftool](https://exiftool.org/) 13.68 or later, installed separately
+  (Homebrew, apt, or scoop). Older versions have CVE-2026-151084; the program
+  refuses them. Needed to copy metadata and to read capture times for
+  grouping.
 - Raw files that LibRaw can read. Tested with Panasonic RW2 files from a
   DMC-GX85.
 

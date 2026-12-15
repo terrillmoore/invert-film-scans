@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import os
 import pathlib
 
 import numpy as np
@@ -32,6 +33,7 @@ from invert_film_scans.rawloader import RawLoader
 GX85_XYZ_TO_CAMERA = np.array(
     [[0.7771, -0.302, -0.0629], [-0.4029, 1.195, 0.2345], [-0.0821, 0.1977, 0.6119]]
 )
+REAL_CHECK = ExifTool.check
 BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base"]
 
 
@@ -242,6 +244,30 @@ class TestRun:
         rc = App(["-b", str(tmp_path / "blank.RW2"), str(tmp_path / "neg1.RW2")]).run()
         assert rc == 0
         assert calls == [(tmp_path / "neg1.RW2", tmp_path / "neg1_inv.tif")]
+
+    @staticmethod
+    def _old_exiftool(tmp_path, monkeypatch) -> pathlib.Path:
+        """Put an exiftool 13.55 stand-in first on PATH; return its run log."""
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        log = tmp_path / "exiftool-runs.log"
+        prog = bin_dir / "exiftool"
+        prog.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\necho 13.55\n')
+        prog.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setattr(ExifTool, "check", REAL_CHECK)
+        return log
+
+    def test_old_exiftool_stops_run(self, tmp_path, captures, monkeypatch):
+        self._old_exiftool(tmp_path, monkeypatch)
+        with pytest.raises(App.Error, match=r"13\.55.*13\.68 or later"):
+            App(["-b", str(tmp_path / "blank.RW2"), str(tmp_path / "neg1.RW2")]).run()
+        assert not (tmp_path / "neg1_inv.tif").exists()
+
+    def test_old_exiftool_unused_not_checked(self, tmp_path, captures, monkeypatch):
+        log = self._old_exiftool(tmp_path, monkeypatch)
+        assert _run(tmp_path, "--group-gap", "0", str(tmp_path / "neg1.RW2")) == 0
+        assert not log.exists()
 
     def test_averages_a_burst(self, tmp_path, captures, synthetic, capsys):
         names = [f"b{i}.RW2" for i in range(4)]
