@@ -49,6 +49,7 @@ class TestOptions:
         assert a.group_gap == 3.0
         assert a.group_size == 0
         assert a.negative_dir is None
+        assert a.white_from == []
         assert a.register == "fourier"
         for name in BOOLEANS:
             assert getattr(a, name) is False
@@ -306,6 +307,37 @@ class TestRun:
         assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
         assert (neg / "neg1_neg.tif").read_bytes() == b"old"
         assert (tmp_path / "neg1_inv.tif").is_file()
+
+    def test_negative_tiff_is_an_input(self, tmp_path, captures, capsys):
+        neg = tmp_path / "neg"
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        first = tifffile.imread(tmp_path / "neg1_inv.tif")
+        out = tmp_path / "again"
+        args = ["--group-size", "8", "-o", str(out), str(neg / "neg1_neg.tif")]
+        loaded = len(captures.loaded)
+        assert _run(tmp_path, *args) == 0
+        # only the blank is decoded; the negative comes from the TIFF
+        assert len(captures.loaded) == loaded + 1
+        again = tifffile.imread(out / "neg1_inv.tif")
+        assert np.abs(again.astype(int) - first.astype(int)).max() < 200
+
+    def test_white_from(self, tmp_path, captures, synthetic, capsys):
+        neg = tmp_path / "neg"
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        capsys.readouterr()
+        ref = neg / "neg1_neg.tif"
+        args = ["--white-from", str(ref), "--white-from", str(ref), "-o", str(tmp_path / "wb")]
+        assert _run(tmp_path, *args, str(tmp_path / "neg1.RW2")) == 0
+        out = capsys.readouterr().out
+        assert "white balance from 2 frames" in out
+        assert (tmp_path / "wb" / "neg1_inv.tif").is_file()
+
+    def test_white_outliers(self):
+        whites = [np.array([0.70, 1.0, 1.18]) * k for k in (0.9, 1.0, 1.1, 1.2)]
+        whites.insert(2, np.array([0.84, 1.0, 0.80]))
+        whites.append(np.array([0.73, 1.0, 1.07]))  # within the limit
+        assert App._white_outliers(whites) == [2]
+        assert App._white_outliers(whites[:2]) == []  # too few to judge
 
     def test_moved_frame_stops_the_run(self, tmp_path, captures, synthetic):
         moved = np.roll(synthetic.negative, 3, axis=0)

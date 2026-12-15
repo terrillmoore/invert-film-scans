@@ -60,7 +60,9 @@ through every density and can set false endpoints.
 Source modules in `src/invert_film_scans/`:
 
 - **app.py**: `App` class. Argument parsing, checks, and the loop over
-  negatives. `__main__.main()` creates `App()` and calls `App.run()`.
+  negatives (raw files, or averaged negatives from `--negative-dir`); the
+  white-point check across the run and `--white-from`. `__main__.main()`
+  creates `App()` and calls `App.run()`.
 - **rawloader.py**: `RawLoader`. LibRaw decode to linear camera RGB (raw
   color, unit white balance, no curve), 1.0 = white level.
 - **flatfield.py**: `FlatField`. Degree-6 polynomial in the log of each

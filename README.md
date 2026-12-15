@@ -131,6 +131,11 @@ one negative and averaged. For each negative, the program writes
 (1998) compatible profile, deflate compressed), next to the raw files or in
 `--output-dir`, and copies the first capture's metadata into it.
 
+A negative can also be an averaged negative written by `--negative-dir`
+(`NAME_neg.tif`). It isn't grouped or averaged again, and its output is
+named `NAME_inv.tif`. This makes a re-run of one frame quick: only the blank
+is decoded.
+
 Options:
 
 - `-b FILE`, `--blank FILE`: raw capture of blank film from the same roll and
@@ -159,6 +164,12 @@ Options:
   gaps between them. The number of captures must divide by N. Use it when a
   pause within a burst can be longer than the move to the next frame.
   Default: 0 (group by `--group-gap`).
+- `--white-from FILE`: take the white point's color (its red/green and
+  blue/green ratios) from FILE instead of from this frame's lightest area;
+  this frame's own green white still sets the level. FILE is a raw capture or
+  an averaged negative from `--negative-dir`. Repeat to average several
+  frames. Use it for a frame whose lightest area isn't neutral, such as a
+  yellow flower.
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
   each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
@@ -230,6 +241,19 @@ clear as the base.
 
 The program also warns if the blank frame's brightest film area is within 5%
 of clipping in any channel.
+
+After all frames, if three or more were inverted without `--white-from`, the
+program compares each frame's white point (red/green and blue/green) with
+the median of the run. A frame more than about 16% off gets a warning: its
+lightest area probably isn't neutral (a yellow flower, a red barn), and its
+colors will be shifted the other way. Re-run it with `--white-from` and one
+or more frames shot in the same light:
+
+```bash
+invert-film-scans -b blank.RW2 -o pos --overwrite \
+    --white-from neg/_1020313_neg.tif --white-from neg/_1020329_neg.tif \
+    neg/_1020321_neg.tif
+```
 <!-- invert-film-scans:messages:end -->
 
 ## How it works
@@ -272,7 +296,8 @@ Terry Moore
 
 2026-12-14: Version 0.5. Takes each frame's base from its own rebate; the
 blank frame supplies only the falloff. Groups captures by count
-(`--group-size`) and writes the averaged negatives (`--negative-dir`). Tested
+(`--group-size`), writes the averaged negatives (`--negative-dir`) and takes
+them as input, and warns about colored white points (`--white-from`). Tested
 on Panasonic GX85 captures of 35 mm C-41 film.
 
 ### License

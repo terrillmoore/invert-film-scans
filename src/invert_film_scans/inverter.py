@@ -87,10 +87,19 @@ class Inverter:
         self.white_percentile = white_percentile
 
     # ------------------------------------------------------------------
-    def invert(self, negative: np.ndarray, flat: np.ndarray) -> Inversion:
+    def invert(
+        self,
+        negative: np.ndarray,
+        flat: np.ndarray,
+        white_balance: np.ndarray | None = None,
+    ) -> Inversion:
         """Invert a negative capture, given the blank-frame model.
 
         Both are H x W x 3 linear camera RGB, 1.0 = white level.
+        `white_balance`, if given, sets the white point's channel ratios
+        (each channel's white over green's); the frame's own green white
+        sets the level. Use it when the frame's lightest area isn't
+        neutral.
         """
         clipped = (negative >= self.CLIP_LEVEL).any(-1)
         density = np.divide(negative, flat, dtype=np.float32)
@@ -106,6 +115,8 @@ class Inverter:
         np.negative(density, out=density)
 
         black, white = self._endpoints(density, clipped)
+        if white_balance is not None:
+            white = white[1] * np.asarray(white_balance, dtype=float)
 
         positive = density  # reuse the buffer
         positive -= black.astype(np.float32)
