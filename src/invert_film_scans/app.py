@@ -46,6 +46,7 @@ class App:
     PROGNAME = "invert-film-scans"
     CLIP_WARNING = 0.95  # warn if the blank's film area reaches this level
     VARIATION_WARNING = 0.05  # warn if rebate varies more than this along an edge (stops)
+    NEGATIVE_SUFFIX = "_neg"  # added to names of averaged negatives
 
     def __init__(self, argv: Sequence[str] | None = None, *, _testing: bool = False) -> None:
         """Parse the command line.
@@ -79,6 +80,13 @@ class App:
             "-o", "--output-dir", type=pathlib.Path, help="output directory (default: beside input)"
         )
         p.add_argument("--suffix", default="_inv", help="added to output names (default: _inv)")
+        p.add_argument(
+            "--negative-dir",
+            type=pathlib.Path,
+            metavar="DIR",
+            help="also write each averaged negative, as linear camera RGB, to DIR "
+            f"(named with {self.NEGATIVE_SUFFIX})",
+        )
         p.add_argument(
             "--overwrite",
             action=argparse.BooleanOptionalAction,
@@ -118,6 +126,14 @@ class App:
             metavar="SECONDS",
             help="average captures taken within this many seconds of each other "
             "(default: 3; 0 turns averaging off)",
+        )
+        p.add_argument(
+            "--group-size",
+            type=int,
+            default=0,
+            metavar="N",
+            help="average each N captures, in capture order, regardless of gaps "
+            "(default: 0, group by --group-gap)",
         )
         p.add_argument(
             "--register",
@@ -162,7 +178,7 @@ class App:
             raise self.Error(f"bad percentile settings: {e}") from e
 
         try:
-            grouper = FrameGrouper(a.group_gap)
+            grouper = FrameGrouper(a.group_gap, a.group_size)
         except FrameGrouper.Error as e:
             raise self.Error(str(e)) from e
 
@@ -170,7 +186,7 @@ class App:
             if not path.is_file():
                 raise self.Error(f"{path}: file not found")
         exiftool = ExifTool()
-        if a.group_gap > 0:
+        if self._grouping:
             try:
                 exiftool.check()
             except ExifTool.Error as e:
@@ -183,10 +199,15 @@ class App:
             except ExifTool.Error as e:
                 raise self.Error(f"{e}; or use --skip-metadata") from e
 
-        jobs = self._plan(grouper, exiftool)
+        try:
+            jobs = self._plan(grouper, exiftool)
+        except FrameGrouper.Error as e:
+            raise self.Error(str(e)) from e
         if a.dry_run:
             for frames, dst in jobs:
-                print(f"{', '.join(f.name for f in frames)} -> {dst}")
+                neg = self._negative_path(frames[0])
+                also = f" and {neg}" if neg is not None else ""
+                print(f"{', '.join(f.name for f in frames)} -> {dst}{also}")
             return 0
 
         loader = RawLoader()
@@ -197,6 +218,7 @@ class App:
         self._check_blank(flat)
 
         writer = TiffWriter(IccProfile.adobe_rgb_compatible().to_bytes())
+        self._negative_writer = TiffWriter(None)
         status = 0
         for frames, dst in jobs:
             try:
@@ -223,6 +245,18 @@ class App:
         out_dir = a.output_dir if a.output_dir is not None else src.parent
         return out_dir / f"{src.stem}{a.suffix}.tif"
 
+    def _negative_path(self, src: pathlib.Path) -> pathlib.Path | None:
+        if self.args.negative_dir is None:
+            return None
+        return self.args.negative_dir / f"{src.stem}{self.NEGATIVE_SUFFIX}.tif"
+
+    @property
+    def _grouping(self) -> bool:
+        return self.args.group_gap > 0 or self.args.group_size > 0
+
+    def _needed(self, path: pathlib.Path | None) -> bool:
+        return path is not None and (self.args.overwrite or not path.exists())
+
     def _plan(self, grouper: FrameGrouper, exiftool: ExifTool) -> list[Job]:
         a = self.args
         blank = a.blank.resolve()
@@ -232,7 +266,7 @@ class App:
                 self.log.info("%s: the blank frame; skipped", src)
             elif src not in negatives:
                 negatives.append(src)
-        if a.group_gap > 0:
+        if self._grouping:
             times = exiftool.capture_times(negatives)
             for src, t in times.items():
                 if t is None:
@@ -244,8 +278,11 @@ class App:
         jobs = []
         for frames in groups:
             dst = self._output_path(frames[0])
-            if dst.exists() and not a.overwrite:
-                self.log.warning("%s: exists; skipped (use --overwrite to replace)", dst)
+            neg = self._negative_path(frames[0])
+            for path in (dst, neg):
+                if path is not None and path.exists() and not a.overwrite:
+                    self.log.warning("%s: exists; skipped (use --overwrite to replace)", path)
+            if not (self._needed(dst) or self._needed(neg)):
                 continue
             jobs.append((frames, dst))
         return jobs
@@ -300,16 +337,23 @@ class App:
         writer: TiffWriter,
         exiftool: ExifTool,
     ) -> None:
-        if dst.exists() and not self.args.overwrite:
-            return
         negative = stack.mean()
         del stack
+        src = members[0]
+        neg = self._negative_path(src)
+        if self._needed(neg):
+            neg.parent.mkdir(parents=True, exist_ok=True)
+            self._negative_writer.write(neg, negative)
+            if not self.args.skip_metadata:
+                exiftool.copy_metadata(src, neg)
+            print(f"{src.name} -> {neg}")
+        if not self._needed(dst):
+            return
         flat = flat_field.evaluate(negative.shape[:2])
         result = inverter.invert(negative, flat)
         del negative, flat
         dst.parent.mkdir(parents=True, exist_ok=True)
         writer.write(dst, result.positive)
-        src = members[0]
         if not self.args.skip_metadata:
             exiftool.copy_metadata(src, dst)
 

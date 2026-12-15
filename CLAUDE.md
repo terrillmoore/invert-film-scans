@@ -71,13 +71,15 @@ Source modules in `src/invert_film_scans/`:
   the rebate check (variation along each edge's strip; steps between strips
   are the film, not a misfit).
 - **grouping.py**: `FrameGrouper`. Groups repeated captures of one negative by
-  capture time (`--group-gap`).
+  capture time (`--group-gap`) or by count, in capture order
+  (`--group-size`).
 - **stack.py**: `FrameStack`. Checks each capture against the first of its
   group (phase correlation plus upsampled cross-power, after Guizar-Sicairos
   et al.) and averages the ones that line up.
 - **icc.py**: `IccProfile`. Builds an Adobe RGB (1998) compatible matrix/TRC
   profile, so we don't ship Adobe's file.
-- **tiffwriter.py**: `TiffWriter`. 16-bit deflate TIFF with the profile.
+- **tiffwriter.py**: `TiffWriter`. 16-bit deflate TIFF, with the profile for
+  positives and none for averaged negatives (linear camera RGB).
 - **exiftool.py**: `ExifTool`. Copies all tags from the raw file except the
   ICC profile; reads capture times (with sub-seconds) for grouping.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
