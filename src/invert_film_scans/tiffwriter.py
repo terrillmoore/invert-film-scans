@@ -22,11 +22,11 @@ import tifffile
 
 
 class TiffWriter:
-    """Write 16-bit RGB TIFFs (deflate compressed) with an ICC profile."""
+    """Write 16-bit RGB TIFFs (deflate compressed), with an ICC profile if given."""
 
     ICC_TAG = 34675
 
-    def __init__(self, icc_profile: bytes) -> None:
+    def __init__(self, icc_profile: bytes | None) -> None:
         self.icc_profile = icc_profile
 
     def write(self, path: pathlib.Path, image: np.ndarray) -> None:
@@ -39,5 +39,9 @@ class TiffWriter:
             photometric="rgb",
             compression="zlib",
             predictor=True,
-            extratags=[(self.ICC_TAG, "B", len(self.icc_profile), self.icc_profile, True)],
+            extratags=(
+                [(self.ICC_TAG, "B", len(self.icc_profile), self.icc_profile, True)]
+                if self.icc_profile is not None
+                else []
+            ),
         )

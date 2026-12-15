@@ -44,6 +44,8 @@ class TestOptions:
         assert a.verbose == 0
         assert a.readme_section is None
         assert a.group_gap == 3.0
+        assert a.group_size == 0
+        assert a.negative_dir is None
         assert a.register == "fourier"
         for name in BOOLEANS:
             assert getattr(a, name) is False
@@ -260,6 +262,43 @@ class TestRun:
         assert _run(tmp_path, *args) == 0
         for i in range(3):
             assert (tmp_path / f"b{i}_inv.tif").is_file()
+
+    def test_group_size_ignores_gaps(self, tmp_path, captures, synthetic, capsys):
+        _burst(captures, synthetic, tmp_path, [("a0.RW2", None), ("a1.RW2", None)], step=20)
+        later = [("c0.RW2", None), ("c1.RW2", None)]
+        _burst(captures, synthetic, tmp_path, later, start=50, step=20)
+        names = ["c1.RW2", "a0.RW2", "c0.RW2", "a1.RW2"]
+        assert _run(tmp_path, "--group-size", "2", *[str(tmp_path / n) for n in names]) == 0
+        assert sorted(p.name for p in tmp_path.glob("*_inv.tif")) == ["a0_inv.tif", "c0_inv.tif"]
+        assert capsys.readouterr().out.count("2 frames") == 2
+
+    def test_group_size_must_divide_captures(self, tmp_path, captures, synthetic):
+        names = [f"b{i}.RW2" for i in range(3)]
+        _burst(captures, synthetic, tmp_path, [(n, None) for n in names])
+        with pytest.raises(App.Error, match="3 captures"):
+            _run(tmp_path, "--group-size", "2", *[str(tmp_path / n) for n in names])
+        assert captures.loaded == []
+
+    def test_negative_dir(self, tmp_path, captures, synthetic, capsys):
+        names = [f"b{i}.RW2" for i in range(2)]
+        _burst(captures, synthetic, tmp_path, [(n, None) for n in names])
+        pos, neg = tmp_path / "pos", tmp_path / "neg"
+        args = ["-o", str(pos), "--negative-dir", str(neg)]
+        assert _run(tmp_path, *args, *[str(tmp_path / n) for n in names]) == 0
+        assert (pos / "b0_inv.tif").is_file()
+        data = tifffile.imread(neg / "b0_neg.tif")
+        assert data.dtype == np.uint16
+        want = (captures.files["b0.RW2"] + captures.files["b1.RW2"]) / 2
+        assert np.abs(data / 65535.0 - want).max() < 0.02
+        assert "b0_neg.tif" in capsys.readouterr().out
+
+    def test_negative_dir_respects_overwrite(self, tmp_path, captures):
+        neg = tmp_path / "neg"
+        neg.mkdir()
+        (neg / "neg1_neg.tif").write_bytes(b"old")
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        assert (neg / "neg1_neg.tif").read_bytes() == b"old"
+        assert (tmp_path / "neg1_inv.tif").is_file()
 
     def test_moved_frame_stops_the_run(self, tmp_path, captures, synthetic):
         moved = np.roll(synthetic.negative, 3, axis=0)

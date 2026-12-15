@@ -138,6 +138,10 @@ Options:
 - `-o DIR`, `--output-dir DIR`: write the TIFFs here (created if needed).
   Default: next to each raw file.
 - `--suffix TEXT`: added to each output name. Default: `_inv`.
+- `--negative-dir DIR`: also write each averaged negative to DIR, as
+  `NAME_neg.tif`, with the first capture's metadata. It holds the averaged
+  linear camera RGB (1.0 = the raw white level), with no flat field, color
+  matrix, or ICC profile.
 - `--overwrite`: replace existing output files. Without it, existing files are
   skipped.
 - `--dry-run`: check the inputs and show what would be written, without
@@ -150,6 +154,10 @@ Options:
 - `--group-gap SECONDS`: captures taken within this many seconds of the
   previous one are averaged. Default: 3. `0` turns averaging off. Reading the
   capture times needs exiftool.
+- `--group-size N`: average each N captures, in capture order, whatever the
+  gaps between them. The number of captures must divide by N. Use it when a
+  pause within a burst can be longer than the move to the next frame.
+  Default: 0 (group by `--group-gap`).
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
   each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
@@ -170,6 +178,14 @@ invert-film-scans -b _1010753.RW2 -o inverted _1010752.RW2 _1010754.RW2
 
 The blank frame is skipped if it also appears in the list of negatives, so
 `invert-film-scans -b _1010756.RW2 *.RW2` works.
+
+With eight captures of each negative, positives in `pos` and averaged
+negatives in `neg`:
+
+```bash
+invert-film-scans -b blank.RW2 --group-size 8 \
+    -o pos --negative-dir neg *.RW2
+```
 
 Before a capture is added to an average, the program checks that it lines up
 with the first capture of its group. If the film moved more than 2 pixels
@@ -253,9 +269,10 @@ Terry Moore
 
 ### Status
 
-2026-12-14: Version 0.4. Takes each frame's base from its own rebate; the
-blank frame supplies only the falloff. Tested on Panasonic GX85 captures of
-35 mm C-41 film.
+2026-12-14: Version 0.5. Takes each frame's base from its own rebate; the
+blank frame supplies only the falloff. Groups captures by count
+(`--group-size`) and writes the averaged negatives (`--negative-dir`). Tested
+on Panasonic GX85 captures of 35 mm C-41 film.
 
 ### License
 
