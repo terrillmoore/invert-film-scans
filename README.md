@@ -170,6 +170,10 @@ Options:
   an averaged negative from `--negative-dir`. Repeat to average several
   frames. Use it for a frame whose lightest area isn't neutral, such as a
   yellow flower.
+- `--black-at-base`: map clear base to black, instead of the frame's darkest
+  area. Use it for a frame with no real shadows, such as one of only sky:
+  otherwise its thinnest area becomes black, and the stretch also brings out
+  faint unevenness in the film.
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
   each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
@@ -297,8 +301,9 @@ Terry Moore
 2026-12-14: Version 0.5. Takes each frame's base from its own rebate; the
 blank frame supplies only the falloff. Groups captures by count
 (`--group-size`), writes the averaged negatives (`--negative-dir`) and takes
-them as input, and warns about colored white points (`--white-from`). Tested
-on Panasonic GX85 captures of 35 mm C-41 film.
+them as input, warns about colored white points (`--white-from`), and can put
+black at the base (`--black-at-base`). Tested on Panasonic GX85 captures of
+35 mm C-41 film.
 
 ### License
 

@@ -93,6 +93,7 @@ class Inverter:
         negative: np.ndarray,
         flat: np.ndarray,
         white_balance: np.ndarray | None = None,
+        black_at_base: bool = False,
     ) -> Inversion:
         """Invert a negative capture, given the blank-frame model.
 
@@ -100,7 +101,9 @@ class Inverter:
         `white_balance`, if given, sets the white point's channel ratios
         (each channel's white over green's); the frame's own green white
         sets the level. Use it when the frame's lightest area isn't
-        neutral.
+        neutral. `black_at_base` maps clear base to black instead of the
+        frame's darkest area; use it for a frame with no real shadows, such
+        as one of only sky.
         """
         clipped = (negative >= self.CLIP_LEVEL).any(-1)
         density = np.divide(negative, flat, dtype=np.float32)
@@ -118,6 +121,8 @@ class Inverter:
         black, white = self._endpoints(density, clipped)
         if white_balance is not None:
             white = white[1] * np.asarray(white_balance, dtype=float)
+        if black_at_base:
+            black = np.zeros(3)
 
         positive = density  # reuse the buffer
         positive -= black.astype(np.float32)

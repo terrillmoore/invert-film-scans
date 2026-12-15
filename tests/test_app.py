@@ -32,7 +32,7 @@ from invert_film_scans.rawloader import RawLoader
 GX85_XYZ_TO_CAMERA = np.array(
     [[0.7771, -0.302, -0.0629], [-0.4029, 1.195, 0.2345], [-0.0821, 0.1977, 0.6119]]
 )
-BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw"]
+BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base"]
 
 
 class TestOptions:
@@ -331,6 +331,10 @@ class TestRun:
         out = capsys.readouterr().out
         assert "white balance from 2 frames" in out
         assert (tmp_path / "wb" / "neg1_inv.tif").is_file()
+
+    def test_black_at_base(self, tmp_path, captures, capsys):
+        assert _run(tmp_path, "--black-at-base", str(tmp_path / "neg1.RW2")) == 0
+        assert "black 0.000/0.000/0.000" in capsys.readouterr().out
 
     def test_white_outliers(self):
         whites = [np.array([0.70, 1.0, 1.18]) * k for k in (0.9, 1.0, 1.1, 1.2)]

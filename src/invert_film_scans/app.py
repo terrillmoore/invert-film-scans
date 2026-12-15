@@ -147,6 +147,12 @@ class App:
             "(default: 0, group by --group-gap)",
         )
         p.add_argument(
+            "--black-at-base",
+            action=argparse.BooleanOptionalAction,
+            default=off,
+            help="map clear base to black, for frames with no real shadows",
+        )
+        p.add_argument(
             "--white-from",
             action="append",
             default=[],
@@ -451,7 +457,7 @@ class App:
         if not self._needed(dst):
             return None
         flat = flat_field.evaluate(negative.shape[:2])
-        result = inverter.invert(negative, flat, balance)
+        result = inverter.invert(negative, flat, balance, bool(self.args.black_at_base))
         del negative, flat
         dst.parent.mkdir(parents=True, exist_ok=True)
         writer.write(dst, result.positive)
