@@ -80,6 +80,28 @@ class TestInverter:
         assert result.black == pytest.approx([0.05, 0.05, 0.05], abs=0.01)
         assert result.white == pytest.approx(0.05 + synthetic.contrast, abs=0.01)
 
+    def test_uneven_rebate_does_not_set_black(self, synthetic, flat):
+        # Real rebate isn't one level: it varies along the strip and falls
+        # toward the film edge. The base comes from its clearest part, so
+        # the rest reads a little above base; it is still rebate.
+        neg = synthetic.negative.copy()
+        neg[14:24, 8:60] = (neg[14:24, 8:60] * 10.0**-0.03).astype(np.float32)
+        result = Inverter().invert(neg, flat)
+        assert result.black == pytest.approx([0.05, 0.05, 0.05], abs=0.01)
+
+    def test_enclosed_rebate_does_not_set_black(self, synthetic, flat):
+        # The holder's gate covers the ends of the strip, and the edge of
+        # each sprocket hole flares to a density just above clear base, so
+        # the rebate strip doesn't reach the border of the capture.
+        neg = synthetic.negative.copy()
+        neg[:, -8:] = 0.002  # gate on the right
+        neg[0:2] = 0.002  # gate above the holes
+        neg[12:14, 8:-8] = (neg[12:14, 8:-8] * 10.0**-0.08).astype(np.float32)  # flare
+        for x in (slice(8, 10), slice(-10, -8)):  # soft edge of the gate
+            neg[:, x] = (neg[:, x] * 10.0**-0.5).astype(np.float32)
+        result = Inverter().invert(neg, flat)
+        assert result.black == pytest.approx([0.05, 0.05, 0.05], abs=0.01)
+
     def test_deep_shadows_at_base_are_kept(self, synthetic, flat):
         # A picture whose shadows recorded nothing above base: the black
         # point should be base, not something lighter chosen because the
@@ -105,7 +127,9 @@ class TestInverter:
         h, w = flat.shape[:2]
         tilt = np.linspace(0.85, 1.15, w)[None, :, None].astype(np.float32)
         result = Inverter().invert(synthetic.negative, flat * tilt)
-        assert result.rebate_variation_stops > 0.2
+        # only tiles within 8% of the clearest count, so a steep misfit
+        # reads as about 0.15 stop; the warning starts at 0.05
+        assert result.rebate_variation_stops > 0.1
 
     def test_step_between_rebate_strips_is_not_a_misfit(self, synthetic, flat):
         # Strips of rebate along different edges can differ by a fixed
@@ -120,18 +144,57 @@ class TestInverter:
         result = Inverter().invert(neg, flat)
         assert result.rebate_variation_stops < 0.03
 
-    def test_base_match_absent_without_rebate(self, synthetic, flat):
-        neg = synthetic.negative.copy()
-        neg[synthetic.rebate] *= 0.5  # no clear base anywhere now
+    def test_no_rebate_is_an_error(self, synthetic, flat):
+        # nothing in the frame is near the blank's base: no rebate, and
+        # the picture is at least 0.3 denser
+        neg = np.where(
+            synthetic.holes[..., None], synthetic.negative, synthetic.negative * 0.5
+        ).astype(np.float32)
+        with pytest.raises(Inverter.Error, match="rebate"):
+            Inverter().invert(neg, flat)
+
+    @pytest.mark.parametrize(
+        "level",
+        [
+            (1.03, 1.10, 1.11),  # blank film denser than this frame's base
+            (0.95, 0.96, 0.94),  # blank film a little clearer
+            (1.26, 1.26, 1.26),  # blank shot a third of a stop darker
+        ],
+    )
+    def test_base_comes_from_the_rebate(self, synthetic, flat, level):
+        # The blank supplies the falloff; this frame's own rebate sets the
+        # base. A blank whose base or exposure differs from the frame's
+        # gives the same black and white points as one that matches.
+        k = np.array(level, dtype=np.float32)
+        neg = np.where(
+            synthetic.holes[..., None], synthetic.negative, synthetic.negative * k
+        ).astype(np.float32)
+        ref = Inverter().invert(synthetic.negative, flat)
         result = Inverter().invert(neg, flat)
-        assert result.base_ratio is None
-        assert result.rebate_variation_stops is None
+        assert result.base_ratio == pytest.approx(k, rel=0.02)
+        assert result.black == pytest.approx(ref.black, abs=0.01)
+        assert result.white == pytest.approx(ref.white, abs=0.01)
+        assert np.abs(result.positive - ref.positive)[_interior(synthetic)].max() < 0.02
 
     def test_percentiles_are_configurable(self, synthetic, flat):
         loose = Inverter(black_percentile=5, white_percentile=95).invert(synthetic.negative, flat)
         tight = Inverter().invert(synthetic.negative, flat)
         assert (loose.white <= tight.white + 1e-6).all()
         assert (loose.black >= tight.black - 1e-6).all()
+
+    def test_white_balance_sets_channel_ratios(self, synthetic, flat):
+        own = Inverter().invert(synthetic.negative, flat)
+        balance = np.array([0.7, 1.0, 1.2])
+        result = Inverter().invert(synthetic.negative, flat, white_balance=balance)
+        assert result.white[1] == pytest.approx(own.white[1])
+        assert result.white / result.white[1] == pytest.approx(balance)
+        assert result.black == pytest.approx(own.black)
+
+    def test_black_at_base(self, synthetic, flat):
+        own = Inverter().invert(synthetic.negative, flat)
+        result = Inverter().invert(synthetic.negative, flat, black_at_base=True)
+        assert result.black == pytest.approx([0.0, 0.0, 0.0])
+        assert result.white == pytest.approx(own.white)
 
     def test_rejects_bad_percentiles(self):
         with pytest.raises(Inverter.Error):

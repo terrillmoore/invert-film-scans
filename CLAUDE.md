@@ -7,10 +7,10 @@ code in this repository.
 
 invert-film-scans is a CLI tool that turns raw camera captures of color
 negatives into positive 16-bit TIFFs. It uses one capture of blank film from
-the same roll and setup to remove illumination falloff and the film base, then
-inverts in the density domain with per-channel black and white points read
-from the same pixels. It copies the raw file's metadata into each TIFF with
-exiftool, for annotate-film-scans.
+the same roll and setup to remove illumination falloff, takes each frame's
+base from its own rebate, then inverts in the density domain with per-channel
+black and white points read from the same pixels. It copies the raw file's
+metadata into each TIFF with exiftool, for annotate-film-scans.
 
 ## Build and Run
 
@@ -60,23 +60,29 @@ through every density and can set false endpoints.
 Source modules in `src/invert_film_scans/`:
 
 - **app.py**: `App` class. Argument parsing, checks, and the loop over
-  negatives. `__main__.main()` creates `App()` and calls `App.run()`.
+  negatives (raw files, or averaged negatives from `--negative-dir`); the
+  white-point check across the run and `--white-from`. `__main__.main()`
+  creates `App()` and calls `App.run()`.
 - **rawloader.py**: `RawLoader`. LibRaw decode to linear camera RGB (raw
   color, unit white balance, no curve), 1.0 = white level.
 - **flatfield.py**: `FlatField`. Degree-6 polynomial in the log of each
   channel of the blank frame, in normalized coordinates; evaluated
   separably.
-- **inverter.py**: `Inverter`. Density above base, the picture mask,
-  same-pixel endpoints, rescaling, and the rebate check (variation along each
-  edge's strip; steps between strips are the film, not a misfit).
+- **inverter.py**: `Inverter`. The rebate (the clearest tiles) sets the base;
+  density above base, the picture mask, same-pixel endpoints, rescaling, and
+  the rebate check (variation along each edge's strip; steps between strips
+  are the film, not a misfit).
 - **grouping.py**: `FrameGrouper`. Groups repeated captures of one negative by
-  capture time (`--group-gap`).
+  capture time (`--group-gap`) or by count, in capture order
+  (`--group-size`).
 - **stack.py**: `FrameStack`. Checks each capture against the first of its
   group (phase correlation plus upsampled cross-power, after Guizar-Sicairos
   et al.) and averages the ones that line up.
 - **icc.py**: `IccProfile`. Builds an Adobe RGB (1998) compatible matrix/TRC
   profile, so we don't ship Adobe's file.
-- **tiffwriter.py**: `TiffWriter`. 16-bit deflate TIFF with the profile.
+- **tiffwriter.py**: `TiffWriter`. 16-bit deflate TIFF with an ICC profile:
+  Adobe RGB compatible for positives; for averaged negatives, a linear profile
+  from the camera's color matrix (`IccProfile.linear_camera`).
 - **exiftool.py**: `ExifTool`. Copies all tags from the raw file except the
   ICC profile; reads capture times (with sub-seconds) for grouping.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
