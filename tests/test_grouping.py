@@ -72,6 +72,27 @@ class TestFrameGrouper:
         with pytest.raises(FrameGrouper.Error):
             FrameGrouper(-1)
 
+    def test_groups_by_count(self):
+        # gaps inside a group longer than gaps between groups
+        times = [0, 12, 24, 36.5, 48, 60]
+        items = [(_p(f"f{i}"), _t(s)) for i, s in enumerate(times)]
+        groups = FrameGrouper(3.0, size=3).group(reversed(items))
+        assert groups == [[_p("f0"), _p("f1"), _p("f2")], [_p("f3"), _p("f4"), _p("f5")]]
+
+    def test_count_must_divide_frames(self):
+        items = [(_p(f"f{i}"), _t(i)) for i in range(7)]
+        with pytest.raises(FrameGrouper.Error, match="7 captures.*groups of 3"):
+            FrameGrouper(0, size=3).group(items)
+
+    def test_count_needs_capture_times(self):
+        items = [(_p("a"), _t(0)), (_p("x"), None)]
+        with pytest.raises(FrameGrouper.Error, match="x: no capture time"):
+            FrameGrouper(0, size=2).group(items)
+
+    def test_rejects_negative_count(self):
+        with pytest.raises(FrameGrouper.Error):
+            FrameGrouper(0, size=-1)
+
 
 def _noisy(img: np.ndarray, seed: int, noise: float = 0.01) -> np.ndarray:
     rng = np.random.default_rng(seed)

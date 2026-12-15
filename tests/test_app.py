@@ -29,7 +29,10 @@ from invert_film_scans.app import App
 from invert_film_scans.exiftool import ExifTool
 from invert_film_scans.rawloader import RawLoader
 
-BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw"]
+GX85_XYZ_TO_CAMERA = np.array(
+    [[0.7771, -0.302, -0.0629], [-0.4029, 1.195, 0.2345], [-0.0821, 0.1977, 0.6119]]
+)
+BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base"]
 
 
 class TestOptions:
@@ -44,6 +47,9 @@ class TestOptions:
         assert a.verbose == 0
         assert a.readme_section is None
         assert a.group_gap == 3.0
+        assert a.group_size == 0
+        assert a.negative_dir is None
+        assert a.white_from == []
         assert a.register == "fourier"
         for name in BOOLEANS:
             assert getattr(a, name) is False
@@ -131,6 +137,7 @@ def captures(monkeypatch, synthetic, tmp_path):
     cap = _Captures(files)
     cap.times = {}  # name -> capture time; missing names have none
     monkeypatch.setattr(RawLoader, "load", lambda self, p: cap.load(p))
+    monkeypatch.setattr(RawLoader, "xyz_to_camera", lambda self, p: GX85_XYZ_TO_CAMERA)
     monkeypatch.setattr(ExifTool, "check", lambda self: "exiftool")
     monkeypatch.setattr(
         ExifTool,
@@ -221,6 +228,13 @@ class TestRun:
         _run(tmp_path, str(tmp_path / "neg1.RW2"))
         assert "rebate" in caplog.text
 
+    def test_frame_without_rebate_fails(self, tmp_path, captures, synthetic, caplog):
+        neg = np.where(synthetic.holes[..., None], synthetic.negative, synthetic.negative * 0.5)
+        captures.files["neg1.RW2"] = neg.astype(np.float32)
+        assert _run(tmp_path, str(tmp_path / "neg1.RW2")) == 1
+        assert not (tmp_path / "neg1_inv.tif").exists()
+        assert "no clear rebate" in caplog.text
+
     def test_copies_metadata(self, tmp_path, captures, monkeypatch):
         calls = []
         monkeypatch.setattr(ExifTool, "check", lambda self: "exiftool")
@@ -253,6 +267,81 @@ class TestRun:
         assert _run(tmp_path, *args) == 0
         for i in range(3):
             assert (tmp_path / f"b{i}_inv.tif").is_file()
+
+    def test_group_size_ignores_gaps(self, tmp_path, captures, synthetic, capsys):
+        _burst(captures, synthetic, tmp_path, [("a0.RW2", None), ("a1.RW2", None)], step=20)
+        later = [("c0.RW2", None), ("c1.RW2", None)]
+        _burst(captures, synthetic, tmp_path, later, start=50, step=20)
+        names = ["c1.RW2", "a0.RW2", "c0.RW2", "a1.RW2"]
+        assert _run(tmp_path, "--group-size", "2", *[str(tmp_path / n) for n in names]) == 0
+        assert sorted(p.name for p in tmp_path.glob("*_inv.tif")) == ["a0_inv.tif", "c0_inv.tif"]
+        assert capsys.readouterr().out.count("2 frames") == 2
+
+    def test_group_size_must_divide_captures(self, tmp_path, captures, synthetic):
+        names = [f"b{i}.RW2" for i in range(3)]
+        _burst(captures, synthetic, tmp_path, [(n, None) for n in names])
+        with pytest.raises(App.Error, match="3 captures"):
+            _run(tmp_path, "--group-size", "2", *[str(tmp_path / n) for n in names])
+        assert captures.loaded == []
+
+    def test_negative_dir(self, tmp_path, captures, synthetic, capsys):
+        names = [f"b{i}.RW2" for i in range(2)]
+        _burst(captures, synthetic, tmp_path, [(n, None) for n in names])
+        pos, neg = tmp_path / "pos", tmp_path / "neg"
+        args = ["-o", str(pos), "--negative-dir", str(neg)]
+        assert _run(tmp_path, *args, *[str(tmp_path / n) for n in names]) == 0
+        assert (pos / "b0_inv.tif").is_file()
+        data = tifffile.imread(neg / "b0_neg.tif")
+        assert data.dtype == np.uint16
+        want = (captures.files["b0.RW2"] + captures.files["b1.RW2"]) / 2
+        assert np.abs(data / 65535.0 - want).max() < 0.02
+        with tifffile.TiffFile(neg / "b0_neg.tif") as tif:
+            icc = tif.pages[0].tags[34675].value
+        assert b"camera RGB, linear" in icc
+        assert "b0_neg.tif" in capsys.readouterr().out
+
+    def test_negative_dir_respects_overwrite(self, tmp_path, captures):
+        neg = tmp_path / "neg"
+        neg.mkdir()
+        (neg / "neg1_neg.tif").write_bytes(b"old")
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        assert (neg / "neg1_neg.tif").read_bytes() == b"old"
+        assert (tmp_path / "neg1_inv.tif").is_file()
+
+    def test_negative_tiff_is_an_input(self, tmp_path, captures, capsys):
+        neg = tmp_path / "neg"
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        first = tifffile.imread(tmp_path / "neg1_inv.tif")
+        out = tmp_path / "again"
+        args = ["--group-size", "8", "-o", str(out), str(neg / "neg1_neg.tif")]
+        loaded = len(captures.loaded)
+        assert _run(tmp_path, *args) == 0
+        # only the blank is decoded; the negative comes from the TIFF
+        assert len(captures.loaded) == loaded + 1
+        again = tifffile.imread(out / "neg1_inv.tif")
+        assert np.abs(again.astype(int) - first.astype(int)).max() < 200
+
+    def test_white_from(self, tmp_path, captures, synthetic, capsys):
+        neg = tmp_path / "neg"
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        capsys.readouterr()
+        ref = neg / "neg1_neg.tif"
+        args = ["--white-from", str(ref), "--white-from", str(ref), "-o", str(tmp_path / "wb")]
+        assert _run(tmp_path, *args, str(tmp_path / "neg1.RW2")) == 0
+        out = capsys.readouterr().out
+        assert "white balance from 2 frames" in out
+        assert (tmp_path / "wb" / "neg1_inv.tif").is_file()
+
+    def test_black_at_base(self, tmp_path, captures, capsys):
+        assert _run(tmp_path, "--black-at-base", str(tmp_path / "neg1.RW2")) == 0
+        assert "black 0.000/0.000/0.000" in capsys.readouterr().out
+
+    def test_white_outliers(self):
+        whites = [np.array([0.70, 1.0, 1.18]) * k for k in (0.9, 1.0, 1.1, 1.2)]
+        whites.insert(2, np.array([0.84, 1.0, 0.80]))
+        whites.append(np.array([0.73, 1.0, 1.07]))  # within the limit
+        assert App._white_outliers(whites) == [2]
+        assert App._white_outliers(whites[:2]) == []  # too few to judge
 
     def test_moved_frame_stops_the_run(self, tmp_path, captures, synthetic):
         moved = np.roll(synthetic.negative, 3, axis=0)

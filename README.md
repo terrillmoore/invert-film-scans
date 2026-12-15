@@ -26,8 +26,9 @@ in each dye layer. This program does all three, in batch, from the camera's
 raw files.
 
 It needs one extra capture per roll: a frame of blank film (processed but
-unexposed, such as the leader) shot with the same setup. That single frame
-gives both the falloff and the base color.
+unexposed, such as the leader) shot with the same setup. That frame gives the
+falloff. Each negative's own rebate gives the base color, so every frame must
+show some clear rebate.
 
 The output files carry the camera's metadata, copied from the raw file, so
 annotate-film-scans can move the camera and capture time to the scanner tags
@@ -69,9 +70,10 @@ General rules:
 - Shoot one frame of blank film from the same roll (leader, or an unexposed
   frame), with the film in the holder, at the same exposure as the negatives.
   It can be shot before or after the negatives. The film's position in the
-  holder doesn't matter: the blank supplies the falloff of the lens and light
-  and the color of the base, and the base is even across the film. Shoot a new
-  blank if you change the lens, extension, aperture, focus or light.
+  holder doesn't matter: the blank supplies only the falloff of the lens and
+  light. The base can vary along a roll (uneven development near the spool
+  end, for example), so each frame's base comes from its own rebate. Shoot a
+  new blank if you change the lens, extension, aperture, focus or light.
 - Take several captures of each negative, a second or two apart, without
   touching the camera or film: a burst, or repeated presses from the phone
   app. The program averages them, which cuts sensor noise by the square root
@@ -80,8 +82,9 @@ General rules:
   photons reach the sensor. Advance the film between negatives; that takes
   longer than the averaging gap, so the captures of different negatives stay
   apart.
-- Frame the whole negative with a little rebate around it. On Micro Four
-  Thirds that is a magnification of about 0.44 (a 39 x 29.5 mm field).
+- Frame the whole negative with a little rebate around it, along at least one
+  full edge. On Micro Four Thirds that is a magnification of about 0.44 (a 39
+  x 29.5 mm field). The program stops on a frame with no clear rebate.
 - Stop down more than you'd expect. Below 1:1 the film sees a smaller
   aperture than the f-number (f/11 at 0.44 is about f/36 as seen from the
   film), but a holder that doesn't hold the film flat needs the depth of
@@ -128,6 +131,11 @@ one negative and averaged. For each negative, the program writes
 (1998) compatible profile, deflate compressed), next to the raw files or in
 `--output-dir`, and copies the first capture's metadata into it.
 
+A negative can also be an averaged negative written by `--negative-dir`
+(`NAME_neg.tif`). It isn't grouped or averaged again, and its output is
+named `NAME_inv.tif`. This makes a re-run of one frame quick: only the blank
+is decoded.
+
 Options:
 
 - `-b FILE`, `--blank FILE`: raw capture of blank film from the same roll and
@@ -135,6 +143,11 @@ Options:
 - `-o DIR`, `--output-dir DIR`: write the TIFFs here (created if needed).
   Default: next to each raw file.
 - `--suffix TEXT`: added to each output name. Default: `_inv`.
+- `--negative-dir DIR`: also write each averaged negative to DIR, as
+  `NAME_neg.tif`, with the first capture's metadata. It holds the averaged
+  linear camera RGB (1.0 = the raw white level), with no flat field or white
+  balance, tagged with a linear ICC profile built from the camera's color
+  matrix, so it displays as the camera saw it.
 - `--overwrite`: replace existing output files. Without it, existing files are
   skipped.
 - `--dry-run`: check the inputs and show what would be written, without
@@ -147,6 +160,20 @@ Options:
 - `--group-gap SECONDS`: captures taken within this many seconds of the
   previous one are averaged. Default: 3. `0` turns averaging off. Reading the
   capture times needs exiftool.
+- `--group-size N`: average each N captures, in capture order, whatever the
+  gaps between them. The number of captures must divide by N. Use it when a
+  pause within a burst can be longer than the move to the next frame.
+  Default: 0 (group by `--group-gap`).
+- `--white-from FILE`: take the white point's color (its red/green and
+  blue/green ratios) from FILE instead of from this frame's lightest area;
+  this frame's own green white still sets the level. FILE is a raw capture or
+  an averaged negative from `--negative-dir`. Repeat to average several
+  frames. Use it for a frame whose lightest area isn't neutral, such as a
+  yellow flower.
+- `--black-at-base`: map clear base to black, instead of the frame's darkest
+  area. Use it for a frame with no real shadows, such as one of only sky:
+  otherwise its thinnest area becomes black, and the stretch also brings out
+  faint unevenness in the film.
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
   each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
@@ -168,6 +195,14 @@ invert-film-scans -b _1010753.RW2 -o inverted _1010752.RW2 _1010754.RW2
 The blank frame is skipped if it also appears in the list of negatives, so
 `invert-film-scans -b _1010756.RW2 *.RW2` works.
 
+With eight captures of each negative, positives in `pos` and averaged
+negatives in `neg`:
+
+```bash
+invert-film-scans -b blank.RW2 --group-size 8 \
+    -o pos --negative-dir neg *.RW2
+```
+
 Before a capture is added to an average, the program checks that it lines up
 with the first capture of its group. If the film moved more than 2 pixels
 (1 pixel with `--register plain`), or the capture shows a different picture,
@@ -187,12 +222,13 @@ edges such as clipped sprocket holes can ring by a pixel or two.
 <!-- invert-film-scans:messages:start -->
 For each negative the program prints the output name, how many captures were
 averaged, the black and white points (density above base, red, green, blue),
-and two checks of the blank frame against the negative's rebate:
+and two measurements of the negative's rebate against the blank frame:
 
-- **base**: rebate level divided by the blank frame's level, per channel. Near
-  1.00 when the blank was shot in the same session at the same shutter speed.
-  A different session or shutter shows up here as a few percent; that doesn't
-  affect the result.
+- **base**: rebate level divided by the blank frame's level, per channel. The
+  program divides by this, so the rebate becomes the base for this frame. Near
+  1.00 when the blank came from film developed like this frame's and was shot
+  at the same exposure. Uneven development along the roll, or a different
+  exposure, shows here as a few percent; that doesn't affect the result.
 - **rebate varies**: how much the rebate still varies along one edge of the
   frame after the falloff correction, in stops, for the worst edge. Strips
   along different edges can differ by a fixed amount (the gap between frames,
@@ -201,10 +237,27 @@ and two checks of the blank frame against the negative's rebate:
   fit this frame, usually because the lens, extension or light changed. Shoot
   a new blank.
 
-If a frame has no clear rebate, these checks are skipped.
+If a frame has no clear rebate (nothing within 0.15 density of the blank's
+base), the program reports an error for that frame, writes no output for it,
+and goes on to the next. It finds the rebate as the clearest film in the
+frame, so it can't tell rebate from an even shadow along an edge that is as
+clear as the base.
 
 The program also warns if the blank frame's brightest film area is within 5%
 of clipping in any channel.
+
+After all frames, if three or more were inverted without `--white-from`, the
+program compares each frame's white point (red/green and blue/green) with
+the median of the run. A frame more than about 16% off gets a warning: its
+lightest area probably isn't neutral (a yellow flower, a red barn), and its
+colors will be shifted the other way. Re-run it with `--white-from` and one
+or more frames shot in the same light:
+
+```bash
+invert-film-scans -b blank.RW2 -o pos --overwrite \
+    --white-from neg/_1020313_neg.tif --white-from neg/_1020329_neg.tif \
+    neg/_1020321_neg.tif
+```
 <!-- invert-film-scans:messages:end -->
 
 ## How it works
@@ -219,9 +272,11 @@ of clipping in any channel.
 2. A smooth surface (a degree-6 polynomial in the log of each channel) is
    fitted to the blank frame, leaving out the gate, sprocket holes and a margin
    around them.
-3. Each negative is divided by that surface. The result is transmittance
-   relative to the film base, with the falloff removed. Its negative log is
-   density above base.
+3. Each negative is divided by that surface, which removes the falloff. The
+   rebate, the clearest film in the frame, is then measured in tiles around
+   the frame, and the negative is divided by its level. The result is
+   transmittance relative to this frame's base. Its negative log is density
+   above base.
 4. Black and white points are read from the same pixels in all three channels:
    the darkest and lightest areas of the picture by mean density. Reading each
    channel's own percentiles picks different objects in each channel and gives
@@ -243,8 +298,11 @@ Terry Moore
 
 ### Status
 
-2026-11-23: Version 0.3. Lines up repeated captures by sub-pixel shift
-before averaging them (`--register`). Tested on Panasonic GX85 captures of
+2026-12-14: Version 0.5. Takes each frame's base from its own rebate; the
+blank frame supplies only the falloff. Groups captures by count
+(`--group-size`), writes the averaged negatives (`--negative-dir`) and takes
+them as input, warns about colored white points (`--white-from`), and can put
+black at the base (`--black-at-base`). Tested on Panasonic GX85 captures of
 35 mm C-41 film.
 
 ### License
