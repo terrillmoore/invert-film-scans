@@ -260,6 +260,57 @@ invert-film-scans -b blank.RW2 -o pos --overwrite \
 ```
 <!-- invert-film-scans:messages:end -->
 
+## Processing a roll
+
+Each roll has its own directory, with the raw files in `rw2/`. The first and
+last captures are blanks, shot on the leader at the start and end of the
+session; every other capture is one of eight of a negative. Within a burst,
+captures are 2.5 to 3 s apart, but a pause can reach 12 s, so group by count:
+
+```bash
+cd ROLL
+invert-film-scans -b rw2/FIRST_BLANK.RW2 --group-size 8 \
+    -o pos --negative-dir neg rw2/FIRST.RW2 ... rw2/LAST.RW2 \
+    | tee ~/tmp/run-ROLL.txt
+```
+
+Leave the last blank off the list of negatives: a blank has no picture, so it
+fails as a negative.
+
+Then:
+
+1. Compare the two blanks with `tools/compare_blanks.py` (below) for light
+   drift and evenness.
+2. Make a contact sheet of `pos` with `tools/contact_sheet.py` and look at
+   it.
+3. Re-run frames from `neg/`, with `--overwrite`: with `--white-from` for a
+   frame flagged for its white point, with `--black-at-base` for a frame with
+   no real shadows.
+
+## Measurement tools
+
+`tools/` holds scripts for checking a session. They aren't installed with the
+program; run them from a clone of this repository, which supplies their
+dependencies:
+
+```bash
+uv run --project ~/sandbox/invert-film-scans \
+    python ~/sandbox/invert-film-scans/tools/SCRIPT.py ARGS
+```
+
+- `compare_blanks.py FIRST.RW2 LAST.RW2`: the peak level and falloff of each
+  blank; the change from first to last in stops, per channel (light drift);
+  and the green change in a 4 x 4 grid of tiles, which should be even.
+- `contact_sheet.py DIR OUT.jpg`: numbered thumbnails of the TIFFs in DIR, in
+  name order, so the numbers are the frame numbers.
+- `surge_marks.py BLANK.RW2 NEG.tif`: density streaks in line with the
+  sprocket holes, from an averaged negative written by `--negative-dir`.
+  Use a frame of even sky. For each row of holes, it folds the density in a
+  band of rows on the hole pitch; `--rows NEAR:FAR` sets the band, counted
+  into the picture from the holes' inner edge (default 100:700). Denser in
+  line with the holes (phase 0) means surge marks from too much agitation;
+  thinner means bromide drag from too little.
+
 ## How it works
 
 <!-- invert-film-scans:method:start -->

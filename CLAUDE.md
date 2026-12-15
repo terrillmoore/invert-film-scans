@@ -46,6 +46,7 @@ pytest, in `tests/`. Write tests first (red/green).
   ExifTool (skipped without exiftool).
 - **test_app.py**, **test_main.py**: options and end-to-end runs, with
   `RawLoader.load` replaced by synthetic captures.
+- **test_tools.py**: the scripts in `tools/`, loaded by path.
 - **test_real_files.py**: runs on real raw files when
   `INVERT_FILM_SCANS_TEST_BLANK` and `INVERT_FILM_SCANS_TEST_NEGATIVE` name
   them; skipped otherwise. Raw files are too big for the repository.
@@ -87,6 +88,16 @@ Source modules in `src/invert_film_scans/`:
   ICC profile; reads capture times (with sub-seconds) for grouping.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
   wheel bundles README.md under `resources/`.
+
+Scripts in `tools/` (not installed; run with `uv run python tools/NAME.py`;
+the README's "Measurement tools" section gives their use):
+
+- **compare_blanks.py**: `BlankComparison`. Level, falloff and drift between
+  two blanks.
+- **contact_sheet.py**: `ContactSheet`. Numbered thumbnails of a directory of
+  TIFFs.
+- **surge_marks.py**: `SurgeMarks`. Density folded on the sprocket-hole
+  pitch, for streaks from development.
 
 ## Key Conventions
 

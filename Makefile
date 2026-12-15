@@ -34,7 +34,7 @@ help:
 		"* make help      -- prints this message" \
 		"* make build     -- builds the package using uv" \
 		"* make test      -- runs pytest" \
-		"* make lint      -- runs ruff on source and tests" \
+		"* make lint      -- runs ruff on source, tests and tools" \
 		"* make clean     -- removes build artifacts" \
 		"* make distclean -- clean, plus removes dist/"
 
@@ -56,11 +56,11 @@ test:
 
 ##############################################################################
 #
-# lint: Run ruff on source and test files
+# lint: Run ruff on source, test and tool files
 #
 ##############################################################################
 lint:
-	$(INVERT_FILM_SCANS_UV) run ruff check src tests
+	$(INVERT_FILM_SCANS_UV) run ruff check src tests tools
 
 ##############################################################################
 #
