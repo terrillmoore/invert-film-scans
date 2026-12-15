@@ -190,6 +190,12 @@ class TestInverter:
         assert result.white / result.white[1] == pytest.approx(balance)
         assert result.black == pytest.approx(own.black)
 
+    def test_black_at_base(self, synthetic, flat):
+        own = Inverter().invert(synthetic.negative, flat)
+        result = Inverter().invert(synthetic.negative, flat, black_at_base=True)
+        assert result.black == pytest.approx([0.0, 0.0, 0.0])
+        assert result.white == pytest.approx(own.white)
+
     def test_rejects_bad_percentiles(self):
         with pytest.raises(Inverter.Error):
             Inverter(black_percentile=60, white_percentile=40)
