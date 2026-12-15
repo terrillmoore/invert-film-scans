@@ -218,7 +218,12 @@ class App:
         self._check_blank(flat)
 
         writer = TiffWriter(IccProfile.adobe_rgb_compatible().to_bytes())
-        self._negative_writer = TiffWriter(None)
+        if a.negative_dir is not None:
+            try:
+                profile = IccProfile.linear_camera(loader.xyz_to_camera(a.blank))
+            except RawLoader.Error as e:
+                raise self.Error(f"blank frame: {e}") from e
+            self._negative_writer = TiffWriter(profile.to_bytes())
         status = 0
         for frames, dst in jobs:
             try:

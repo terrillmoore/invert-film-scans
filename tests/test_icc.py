@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import struct
 
+import pytest
 from PIL import Image, ImageCms
 
 from invert_film_scans.icc import IccProfile
@@ -72,3 +73,38 @@ class TestIccProfile:
         assert [round(v, 3) for v in xyz(b"gXYZ")] == [0.205, 0.626, 0.061]
         assert [round(v, 3) for v in xyz(b"bXYZ")] == [0.149, 0.063, 0.745]
         assert [round(v, 3) for v in xyz(b"wtpt")] == [0.950, 1.000, 1.089]
+
+    # Adobe RGB (1998), linear RGB to XYZ, D65
+    ADOBE_D65 = [[0.5767, 0.1856, 0.1882], [0.2974, 0.6273, 0.0753], [0.0270, 0.0707, 0.9911]]
+
+    def test_camera_profile_adapts_colorants_to_d50(self):
+        import numpy as np
+
+        xyz_to_camera = np.linalg.inv(np.array(self.ADOBE_D65))
+        tags = self._tags(IccProfile.linear_camera(xyz_to_camera).to_bytes())
+
+        def xyz(sig: bytes) -> list[float]:
+            return [v / 65536 for v in struct.unpack(">3i", tags[sig][8:20])]
+
+        # Bradford D65 -> D50 gives the published Adobe RGB colorants
+        assert xyz(b"rXYZ") == pytest.approx([0.6097, 0.3111, 0.0195], abs=2e-3)
+        assert xyz(b"gXYZ") == pytest.approx([0.2053, 0.6257, 0.0609], abs=2e-3)
+        assert xyz(b"bXYZ") == pytest.approx([0.1492, 0.0632, 0.7446], abs=2e-3)
+        for sig in (b"rTRC", b"gTRC", b"bTRC"):
+            assert tags[sig][8:14] == b"\x00\x00\x00\x01\x01\x00"  # gamma 1.0
+
+    def test_camera_profile_scales_brightest_channel_of_white_to_one(self):
+        import numpy as np
+
+        # a camera twice as sensitive: D65 white reads 2.0 before scaling
+        xyz_to_camera = 2 * np.linalg.inv(np.array(self.ADOBE_D65))
+        tags = self._tags(IccProfile.linear_camera(xyz_to_camera).to_bytes())
+        g = [v / 65536 for v in struct.unpack(">3i", tags[b"gXYZ"][8:20])]
+        assert g == pytest.approx([0.2053, 0.6257, 0.0609], abs=2e-3)
+
+    def test_camera_profile_accepted_by_lcms(self):
+        import numpy as np
+
+        data = IccProfile.linear_camera(np.linalg.inv(np.array(self.ADOBE_D65))).to_bytes()
+        prof = ImageCms.ImageCmsProfile(io.BytesIO(data))
+        assert "camera" in ImageCms.getProfileDescription(prof)

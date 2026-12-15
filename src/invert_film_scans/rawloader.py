@@ -57,3 +57,15 @@ class RawLoader:
         out = rgb.astype(np.float32)
         out /= 65535.0
         return out
+
+    def xyz_to_camera(self, path: pathlib.Path) -> np.ndarray:
+        """Return the camera's 3 x 3 matrix from XYZ (D65) to raw camera RGB."""
+        path = pathlib.Path(path)
+        try:
+            with rawpy.imread(str(path)) as raw:
+                m = np.array(raw.rgb_xyz_matrix, dtype=float)[:3, :3]
+        except (rawpy.LibRawError, OSError) as e:
+            raise self.Error(f"{path}: can't read raw file: {e}") from e
+        if not np.isfinite(m).all() or abs(np.linalg.det(m)) < 1e-6:
+            raise self.Error(f"{path}: LibRaw has no color matrix for this camera")
+        return m

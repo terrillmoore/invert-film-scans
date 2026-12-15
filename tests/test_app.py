@@ -29,6 +29,9 @@ from invert_film_scans.app import App
 from invert_film_scans.exiftool import ExifTool
 from invert_film_scans.rawloader import RawLoader
 
+GX85_XYZ_TO_CAMERA = np.array(
+    [[0.7771, -0.302, -0.0629], [-0.4029, 1.195, 0.2345], [-0.0821, 0.1977, 0.6119]]
+)
 BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw"]
 
 
@@ -133,6 +136,7 @@ def captures(monkeypatch, synthetic, tmp_path):
     cap = _Captures(files)
     cap.times = {}  # name -> capture time; missing names have none
     monkeypatch.setattr(RawLoader, "load", lambda self, p: cap.load(p))
+    monkeypatch.setattr(RawLoader, "xyz_to_camera", lambda self, p: GX85_XYZ_TO_CAMERA)
     monkeypatch.setattr(ExifTool, "check", lambda self: "exiftool")
     monkeypatch.setattr(
         ExifTool,
@@ -290,6 +294,9 @@ class TestRun:
         assert data.dtype == np.uint16
         want = (captures.files["b0.RW2"] + captures.files["b1.RW2"]) / 2
         assert np.abs(data / 65535.0 - want).max() < 0.02
+        with tifffile.TiffFile(neg / "b0_neg.tif") as tif:
+            icc = tif.pages[0].tags[34675].value
+        assert b"camera RGB, linear" in icc
         assert "b0_neg.tif" in capsys.readouterr().out
 
     def test_negative_dir_respects_overwrite(self, tmp_path, captures):
