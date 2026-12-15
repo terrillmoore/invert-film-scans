@@ -18,6 +18,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+import numpy as np
+
 
 @dataclass(frozen=True)
 class IccProfile:
@@ -39,6 +41,40 @@ class IccProfile:
 
     # PCS illuminant (D50), required in every profile header
     D50 = (0.9642, 1.0, 0.8249)
+    D65 = (0.950455, 1.0, 1.08905)
+    BRADFORD = np.array(
+        [[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]]
+    )
+
+    @classmethod
+    def linear_camera(cls, xyz_to_camera: np.ndarray) -> IccProfile:
+        """Return a linear profile for raw camera RGB.
+
+        `xyz_to_camera` is the camera's 3 x 3 matrix from XYZ (D65) to raw
+        camera RGB, as LibRaw reports it. It is scaled so that D65 white
+        brings the most sensitive channel to 1.0. Camera (1, 1, 1) is not
+        neutral: without white balance, the data keeps the color of the
+        light source.
+        """
+        m = np.asarray(xyz_to_camera, dtype=float)[:3, :3]
+        m = m / (m @ np.array(cls.D65)).max()
+        cam_to_xyz = np.linalg.inv(m)
+        b = cls.BRADFORD
+        adapt = np.linalg.inv(b) @ np.diag((b @ cls.D50) / (b @ cls.D65)) @ b
+        cols = adapt @ cam_to_xyz
+
+        def col(i: int) -> tuple[float, float, float]:
+            return (float(cols[0, i]), float(cols[1, i]), float(cols[2, i]))
+
+        return cls(
+            description="camera RGB, linear (invert-film-scans)",
+            copyright="No copyright, use freely",
+            white=cls.D65,
+            red=col(0),
+            green=col(1),
+            blue=col(2),
+            gamma=1.0,
+        )
 
     @classmethod
     def adobe_rgb_compatible(cls) -> IccProfile:

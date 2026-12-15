@@ -36,6 +36,14 @@ class _FakeRaw:
     def __init__(self, data: np.ndarray) -> None:
         self.data = data
         self.kwargs: dict = {}
+        self.rgb_xyz_matrix = np.array(
+            [
+                [0.7771, -0.302, -0.0629],
+                [-0.4029, 1.195, 0.2345],
+                [-0.0821, 0.1977, 0.6119],
+                [0, 0, 0],
+            ]
+        )
 
     def __enter__(self):
         return self
@@ -67,6 +75,15 @@ class TestRawLoader:
         assert k["user_wb"] == [1, 1, 1, 1]
         assert k["output_color"] == rawpy.ColorSpace.raw
         assert k["user_flip"] == 0
+
+    def test_reads_camera_matrix(self, monkeypatch, tmp_path):
+        fake = _FakeRaw(np.zeros((1, 1, 3), np.uint16))
+        monkeypatch.setattr("invert_film_scans.rawloader.rawpy.imread", lambda p: fake)
+        path = tmp_path / "x.RW2"
+        path.write_bytes(b"")
+        m = RawLoader().xyz_to_camera(path)
+        assert m.shape == (3, 3)
+        assert m[0] == pytest.approx([0.7771, -0.302, -0.0629])
 
     def test_reports_unreadable_file(self, tmp_path):
         bad = tmp_path / "bad.RW2"
