@@ -18,6 +18,8 @@ from __future__ import annotations
 import datetime
 import decimal
 import json
+import logging
+import os
 import pathlib
 import shutil
 import subprocess
@@ -37,6 +39,9 @@ class ExifTool:
 
     # Older versions have CVE-2026-151084.
     MIN_VERSION = decimal.Decimal("13.68")
+    # Names one older version to accept anyway: a distribution's exiftool
+    # with the fix backported still reports the version it started from.
+    OK_VARIABLE = "INVERT_FILM_SCANS_EXIFTOOL_OK"
 
     def __init__(self, program: str = "exiftool") -> None:
         self.program = program
@@ -46,8 +51,8 @@ class ExifTool:
         """Return the path to exiftool, or raise Error.
 
         The first call runs `exiftool -ver` and refuses versions older
-        than MIN_VERSION; later calls return the same result without
-        running it again.
+        than MIN_VERSION, unless OK_VARIABLE names that version. Later
+        calls return the same result without running it again.
         """
         if self._checked is None:
             try:
@@ -71,11 +76,26 @@ class ExifTool:
         if result.returncode != 0 or version is None or not version.is_finite():
             raise self.Error(f"{path}: can't read exiftool version from {text!r}")
         if version < self.MIN_VERSION:
+            if self._override() == version:
+                logging.getLogger("invert_film_scans").warning(
+                    "%s is exiftool %s, older than %s (CVE-2026-151084); "
+                    "used because %s=%s",
+                    path, text, self.MIN_VERSION, self.OK_VARIABLE, text,
+                )  # fmt: skip
+                return path
             raise self.Error(
                 f"{path} is exiftool {text}; this program needs "
-                f"{self.MIN_VERSION} or later (CVE-2026-151084)"
+                f"{self.MIN_VERSION} or later (CVE-2026-151084). If this "
+                f"exiftool has the fix, set {self.OK_VARIABLE}={text}"
             )
         return path
+
+    def _override(self) -> decimal.Decimal | None:
+        """Return the version OK_VARIABLE names, or None."""
+        try:
+            return decimal.Decimal(os.environ.get(self.OK_VARIABLE, "").strip())
+        except decimal.InvalidOperation:
+            return None
 
     def capture_times(
         self, paths: list[pathlib.Path]

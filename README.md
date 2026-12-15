@@ -39,8 +39,11 @@ as usual.
 - Python 3.13 or later, run with [uv](https://docs.astral.sh/uv/).
 - [exiftool](https://exiftool.org/) 13.68 or later, installed separately
   (Homebrew, apt, or scoop). Older versions have CVE-2026-151084; the program
-  refuses them. Needed to copy metadata and to read capture times for
-  grouping.
+  refuses them. A distribution's package may carry the fix but still report
+  an older version: once you have checked that it does, set
+  `INVERT_FILM_SCANS_EXIFTOOL_OK` to the version it reports (for example
+  `13.50`), and the program accepts that one version with a warning. Needed
+  to copy metadata and to read capture times for grouping.
 - Raw files that LibRaw can read. Tested with Panasonic RW2 files from a
   DMC-GX85.
 

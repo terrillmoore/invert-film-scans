@@ -248,6 +248,33 @@ class TestExifTool:
             )
         assert self._runs(tmp_path) == ["-ver"]
 
+    def test_old_version_error_names_override(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(ExifTool.OK_VARIABLE, raising=False)
+        prog = self._stand_in(tmp_path, "13.50")
+        with pytest.raises(ExifTool.Error, match=f"{ExifTool.OK_VARIABLE}=13.50"):
+            ExifTool(program=str(prog)).check()
+
+    @pytest.mark.parametrize("value", ["13.50", " 13.50 ", "13.5"])
+    def test_override_accepts_named_version(self, tmp_path, monkeypatch, caplog, value):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, value)
+        prog = self._stand_in(tmp_path, "13.50")
+        assert ExifTool(program=str(prog)).check() == str(prog)
+        assert "13.50" in caplog.text
+        assert ExifTool.OK_VARIABLE in caplog.text
+
+    @pytest.mark.parametrize("value", ["13.55", "", "yes", "13.68"])
+    def test_override_refuses_other_versions(self, tmp_path, monkeypatch, value):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, value)
+        prog = self._stand_in(tmp_path, "13.50")
+        with pytest.raises(ExifTool.Error, match="13.68 or later"):
+            ExifTool(program=str(prog)).check()
+
+    def test_override_not_needed_for_new_version(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, "13.50")
+        prog = self._stand_in(tmp_path, "13.68")
+        assert ExifTool(program=str(prog)).check() == str(prog)
+        assert caplog.text == ""
+
     def test_no_run_without_use(self, tmp_path):
         prog = self._stand_in(tmp_path, "13.55")
         ExifTool(program=str(prog))
