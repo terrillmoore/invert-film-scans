@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import io
+import pathlib
 import shutil
 import subprocess
 
@@ -188,3 +189,93 @@ class TestExifTool:
     def test_missing_program(self):
         with pytest.raises(ExifTool.Error, match="not found"):
             ExifTool(program="no-such-exiftool-program").check()
+
+    @staticmethod
+    def _stand_in(tmp_path, version: str) -> pathlib.Path:
+        """A program that prints version for -ver and logs each run."""
+        prog = tmp_path / "fake-exiftool"
+        log = tmp_path / "runs.log"
+        prog.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\necho "{version}"\n')
+        prog.chmod(0o755)
+        return prog
+
+    @staticmethod
+    def _runs(tmp_path) -> list[str]:
+        log = tmp_path / "runs.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_old_version_refused(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.55")
+        with pytest.raises(ExifTool.Error, match=r"13\.55.*13\.68 or later"):
+            ExifTool(program=str(prog)).check()
+
+    @pytest.mark.parametrize("version", ["13.68", "13.70", "14.00", "13.68\n"])
+    def test_new_version_accepted(self, tmp_path, version):
+        prog = self._stand_in(tmp_path, version)
+        assert ExifTool(program=str(prog)).check() == str(prog)
+
+    def test_unreadable_version_refused(self, tmp_path):
+        prog = self._stand_in(tmp_path, "hello")
+        with pytest.raises(ExifTool.Error, match="version"):
+            ExifTool(program=str(prog)).check()
+
+    def test_version_checked_once(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.68")
+        tool = ExifTool(program=str(prog))
+        tool.check()
+        tool.check()
+        assert self._runs(tmp_path) == ["-ver"]
+
+    def test_failed_check_remembered(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.55")
+        tool = ExifTool(program=str(prog))
+        for _ in range(2):
+            with pytest.raises(ExifTool.Error):
+                tool.check()
+        assert self._runs(tmp_path) == ["-ver"]
+
+    def test_capture_times_checks_version(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.55")
+        with pytest.raises(ExifTool.Error, match="13.55"):
+            ExifTool(program=str(prog)).capture_times([tmp_path / "a.RW2"])
+        assert self._runs(tmp_path) == ["-ver"]
+
+    def test_copy_metadata_checks_version(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.55")
+        with pytest.raises(ExifTool.Error, match="13.55"):
+            ExifTool(program=str(prog)).copy_metadata(
+                tmp_path / "a.RW2", tmp_path / "a.tif"
+            )
+        assert self._runs(tmp_path) == ["-ver"]
+
+    def test_old_version_error_names_override(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(ExifTool.OK_VARIABLE, raising=False)
+        prog = self._stand_in(tmp_path, "13.50")
+        with pytest.raises(ExifTool.Error, match=f"{ExifTool.OK_VARIABLE}=13.50"):
+            ExifTool(program=str(prog)).check()
+
+    @pytest.mark.parametrize("value", ["13.50", " 13.50 ", "13.5"])
+    def test_override_accepts_named_version(self, tmp_path, monkeypatch, caplog, value):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, value)
+        prog = self._stand_in(tmp_path, "13.50")
+        assert ExifTool(program=str(prog)).check() == str(prog)
+        assert "13.50" in caplog.text
+        assert ExifTool.OK_VARIABLE in caplog.text
+
+    @pytest.mark.parametrize("value", ["13.55", "", "yes", "13.68"])
+    def test_override_refuses_other_versions(self, tmp_path, monkeypatch, value):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, value)
+        prog = self._stand_in(tmp_path, "13.50")
+        with pytest.raises(ExifTool.Error, match="13.68 or later"):
+            ExifTool(program=str(prog)).check()
+
+    def test_override_not_needed_for_new_version(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv(ExifTool.OK_VARIABLE, "13.50")
+        prog = self._stand_in(tmp_path, "13.68")
+        assert ExifTool(program=str(prog)).check() == str(prog)
+        assert caplog.text == ""
+
+    def test_no_run_without_use(self, tmp_path):
+        prog = self._stand_in(tmp_path, "13.55")
+        ExifTool(program=str(prog))
+        assert self._runs(tmp_path) == []

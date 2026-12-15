@@ -33,8 +33,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      # Ubuntu's libimage-exiftool-perl is older than the 13.68 the program
+      # requires. exiftool.org keeps only the current release, so fetch
+      # 13.68 from SourceForge; the SHA-256 matches Homebrew's formula.
       - name: Install exiftool
-        run: sudo apt-get update && sudo apt-get install -y libimage-exiftool-perl
+        env:
+          EXIFTOOL_VERSION: "13.68"
+          EXIFTOOL_SHA256: 5924f8d1c12f1ac2327eaa0fc59516506d3ae14fdaf5e691b025a0946c2453ef
+        run: |
+          tarball="Image-ExifTool-${EXIFTOOL_VERSION}.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+            "https://downloads.sourceforge.net/project/exiftool/$tarball"
+          echo "$EXIFTOOL_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/Image-ExifTool-${EXIFTOOL_VERSION}" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/Image-ExifTool-${EXIFTOOL_VERSION}/exiftool" -ver
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
