@@ -75,6 +75,7 @@ class Inverter:
     BASE_CANDIDATE = 0.92  # film this close to the clearest is rebate
     REBATE_PERCENTILE = 90  # the clearest tiles, ignoring a few strays
     EDGE_MARGIN = 0.025  # margin around rebate and gate, fraction of width
+    EDGE_BRIDGE = 0.005  # border areas this close together are one, fraction of width
     TILES = 8
 
     def __init__(self, black_percentile: float = 0.3, white_percentile: float = 99.7) -> None:
@@ -158,10 +159,18 @@ class Inverter:
         picture are different: clear base there is a shadow that recorded
         nothing, and belongs to the picture; specks that are opaque or
         clipped are dust or pinholes and get only a small margin.
+
+        The rebate strip often doesn't touch the border itself: the gate
+        covers its ends, the gate's soft edge passes through picture
+        densities, and the edges of the sprocket holes flare to just above
+        clear base. So areas within EDGE_BRIDGE of each other count as one
+        when deciding what reaches the border.
         """
         hb, wb = mean.shape
         odd = (mean <= self.BASE_DENSITY) | (mean >= self.GATE_DENSITY) | clipped
-        labels, _ = label(odd)
+        bridge = max(2, round(self.EDGE_BRIDGE * wb))
+        labels, _ = label(binary_dilation(odd, iterations=bridge))
+        labels[~odd] = 0
         border = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
         edge = np.isin(labels, np.unique(border[border > 0]))
         specks = odd & ~edge & ((mean >= self.GATE_DENSITY) | clipped)

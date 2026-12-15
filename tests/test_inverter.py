@@ -89,6 +89,19 @@ class TestInverter:
         result = Inverter().invert(neg, flat)
         assert result.black == pytest.approx([0.05, 0.05, 0.05], abs=0.01)
 
+    def test_enclosed_rebate_does_not_set_black(self, synthetic, flat):
+        # The holder's gate covers the ends of the strip, and the edge of
+        # each sprocket hole flares to a density just above clear base, so
+        # the rebate strip doesn't reach the border of the capture.
+        neg = synthetic.negative.copy()
+        neg[:, -8:] = 0.002  # gate on the right
+        neg[0:2] = 0.002  # gate above the holes
+        neg[12:14, 8:-8] = (neg[12:14, 8:-8] * 10.0**-0.08).astype(np.float32)  # flare
+        for x in (slice(8, 10), slice(-10, -8)):  # soft edge of the gate
+            neg[:, x] = (neg[:, x] * 10.0**-0.5).astype(np.float32)
+        result = Inverter().invert(neg, flat)
+        assert result.black == pytest.approx([0.05, 0.05, 0.05], abs=0.01)
+
     def test_deep_shadows_at_base_are_kept(self, synthetic, flat):
         # A picture whose shadows recorded nothing above base: the black
         # point should be base, not something lighter chosen because the
