@@ -117,6 +117,37 @@ class TestSurgeMarks:
         lift = result.residual[0] - result.residual[4]
         np.testing.assert_allclose(lift, 0.02, atol=0.004)
 
+    def framed(self, picture: float, bump: float = 0.0):
+        """The negative of make(), with gate and clear strips at both ends."""
+        negative, flat = self.make(bump=bump)
+        density = -np.log10(negative)
+        density[:, :, :] += picture - 0.5
+        density[20:, 20:75, :] = 0.01  # clear film between frames
+        density[20:, 525:580, :] = 0.01
+        density[:, :20, :] = density[:, 580:, :] = 2.5  # gate
+        negative = (10.0**-density).astype(np.float32)
+        for x0 in range(30, self.W - 30, self.PITCH):
+            negative[5:15, x0 : x0 + self.HOLE, :] = 1.0
+        return negative, flat
+
+    def test_clear_strips_and_gate_left_out(self, surge_marks):
+        negative, flat = self.framed(picture=1.2)
+        result = surge_marks.SurgeMarks(negative, flat, rows=(25, 105)).measure("top")
+        assert result.columns[0] >= 75 and result.columns[1] <= 525
+        np.testing.assert_allclose(result.residual, 0.0, atol=1e-4)
+
+    def test_streak_between_clear_strips(self, surge_marks):
+        negative, flat = self.framed(picture=1.2, bump=0.02)
+        result = surge_marks.SurgeMarks(negative, flat, rows=(25, 105)).measure("top")
+        lift = result.residual[0] - result.residual[4]
+        np.testing.assert_allclose(lift, 0.02, atol=0.004)
+
+    def test_blank_uses_clear_film_between_gates(self, surge_marks):
+        negative, flat = self.framed(picture=0.01)
+        result = surge_marks.SurgeMarks(negative, flat, rows=(25, 105)).measure("top")
+        assert result.columns[0] < 75 and result.columns[1] > 525
+        np.testing.assert_allclose(result.residual, 0.0, atol=1e-4)
+
 
 class TestContactSheet:
     def test_layout(self, contact_sheet, tmp_path):
