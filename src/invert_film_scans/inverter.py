@@ -63,6 +63,9 @@ class Inverter:
     class Error(Exception):
         """Raised for invalid settings."""
 
+    class NoPictureError(Error):
+        """Raised when the frame has no picture to read endpoints from."""
+
     ENDPOINT_GRID = 1024  # bin to about this many cells wide for endpoints
     # Mean density below this is treated as clear base. The base is the
     # clearest rebate; the rest reads up to -log10(BASE_CANDIDATE), about
@@ -94,6 +97,7 @@ class Inverter:
         flat: np.ndarray,
         white_balance: np.ndarray | None = None,
         black_at_base: bool = False,
+        endpoints: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> Inversion:
         """Invert a negative capture, given the blank-frame model.
 
@@ -103,7 +107,10 @@ class Inverter:
         sets the level. Use it when the frame's lightest area isn't
         neutral. `black_at_base` maps clear base to black instead of the
         frame's darkest area; use it for a frame with no real shadows, such
-        as one of only sky.
+        as one of only sky. `endpoints`, if given, is (black, white) density
+        above base per channel, used in place of the frame's own; the other
+        two options are then ignored. Use it for a frame that raises
+        NoPictureError.
         """
         clipped = (negative >= self.CLIP_LEVEL).any(-1)
         density = np.divide(negative, flat, dtype=np.float32)
@@ -118,11 +125,14 @@ class Inverter:
         np.log10(density, out=density)
         np.negative(density, out=density)
 
-        black, white = self._endpoints(density, clipped)
-        if white_balance is not None:
-            white = white[1] * np.asarray(white_balance, dtype=float)
-        if black_at_base:
-            black = np.zeros(3)
+        if endpoints is not None:
+            black, white = (np.asarray(v, dtype=float) for v in endpoints)
+        else:
+            black, white = self._endpoints(density, clipped)
+            if white_balance is not None:
+                white = white[1] * np.asarray(white_balance, dtype=float)
+            if black_at_base:
+                black = np.zeros(3)
 
         positive = density  # reuse the buffer
         positive -= black.astype(np.float32)
@@ -142,14 +152,14 @@ class Inverter:
         mean = cells.mean(-1)
         picture = self._picture_mask(mean, clip_cells)
         if picture.sum() < 100:
-            raise self.Error("no picture area found in the negative")
+            raise self.NoPictureError("no picture area found in the negative")
         values = cells[picture]
         lum = values.mean(-1)
         lo, hi = np.percentile(lum, [self.black_percentile, self.white_percentile])
         black = np.median(values[lum <= lo], 0)
         white = np.median(values[lum >= hi], 0)
         if (white - black <= 0.01).any():
-            raise self.Error("the negative has almost no density range")
+            raise self.NoPictureError("the negative has almost no density range")
         return black.astype(np.float64), white.astype(np.float64)
 
     # ------------------------------------------------------------------

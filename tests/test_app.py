@@ -362,6 +362,65 @@ class TestRun:
         assert _run(tmp_path, "--black-at-base", str(tmp_path / "neg1.RW2")) == 0
         assert "black 0.000/0.000/0.000" in capsys.readouterr().out
 
+    @staticmethod
+    def _faint(synthetic) -> np.ndarray:
+        fade = 10.0 ** (-0.02 * synthetic.scene)[..., None]
+        return np.where(
+            synthetic.holes[..., None], synthetic.blank, synthetic.blank * fade
+        ).astype(np.float32)
+
+    def _add(self, captures, tmp_path, name, img):
+        captures.files[name] = img
+        (tmp_path / name).write_bytes(b"raw")
+        return str(tmp_path / name)
+
+    def test_frame_without_picture_uses_run_white(
+        self, tmp_path, captures, synthetic, capsys, caplog
+    ):
+        # the faint frame comes first, before any white point is known
+        faint = self._add(captures, tmp_path, "a_faint.RW2", self._faint(synthetic))
+        neg2 = self._add(captures, tmp_path, "neg2.RW2", synthetic.negative)
+        caplog.set_level(logging.WARNING)
+        assert _run(tmp_path, faint, str(tmp_path / "neg1.RW2"), neg2) == 0
+        for name in ("a_faint", "neg1", "neg2"):
+            assert (tmp_path / f"{name}_inv.tif").is_file()
+        lines = capsys.readouterr().out.splitlines()
+        white = [ln.split("white ")[1].split(",")[0] for ln in lines if "neg1_inv" in ln][0]
+        faint_line = [ln for ln in lines if "a_faint_inv" in ln][0]
+        assert "black 0.000/0.000/0.000" in faint_line
+        assert f"white {white}" in faint_line
+        assert "a_faint.RW2: no picture area found" in caplog.text
+        assert "median white point of 2 other frames" in caplog.text
+
+    def test_frame_without_picture_alone_fails(self, tmp_path, captures, synthetic, caplog):
+        faint = self._add(captures, tmp_path, "a_faint.RW2", self._faint(synthetic))
+        assert _run(tmp_path, faint) == 1
+        assert not (tmp_path / "a_faint_inv.tif").exists()
+        assert "no picture area found" in caplog.text
+
+    def test_frame_without_picture_alone_uses_white_from(
+        self, tmp_path, captures, synthetic, capsys, caplog
+    ):
+        neg = tmp_path / "neg"
+        assert _run(tmp_path, "--negative-dir", str(neg), str(tmp_path / "neg1.RW2")) == 0
+        out = capsys.readouterr().out
+        white = out.split("white ")[1].split(",")[0]
+        faint = self._add(captures, tmp_path, "a_faint.RW2", self._faint(synthetic))
+        ref = str(neg / "neg1_neg.tif")
+        caplog.set_level(logging.WARNING)
+        assert _run(tmp_path, "--white-from", ref, faint) == 0
+        line = [ln for ln in capsys.readouterr().out.splitlines() if "a_faint_inv" in ln][0]
+        assert f"white {white}" in line
+        assert "median white point of the 1 --white-from frame" in caplog.text
+
+    def test_frame_without_picture_keeps_its_negative(self, tmp_path, captures, synthetic):
+        faint = self._add(captures, tmp_path, "a_faint.RW2", self._faint(synthetic))
+        neg = tmp_path / "neg"
+        args = ["--negative-dir", str(neg), faint, str(tmp_path / "neg1.RW2")]
+        assert _run(tmp_path, *args) == 0
+        assert (neg / "a_faint_neg.tif").is_file()
+        assert (tmp_path / "a_faint_inv.tif").is_file()
+
     def test_white_outliers(self):
         whites = [np.array([0.70, 1.0, 1.18]) * k for k in (0.9, 1.0, 1.1, 1.2)]
         whites.insert(2, np.array([0.84, 1.0, 0.80]))
