@@ -151,8 +151,8 @@ Options:
 - `--negative-dir DIR`: also write each averaged negative to DIR, as
   `NAME_neg.tif`, with the first capture's metadata. It holds the averaged
   linear camera RGB (1.0 = the raw white level), with no flat field or white
-  balance, tagged with a linear ICC profile built from the camera's color
-  matrix, so it displays as the camera saw it.
+  balance, tagged with an ICC input profile that holds the camera's color
+  matrix in a table, so it displays as the camera saw it.
 - `--overwrite`: replace existing output files. Without it, existing files are
   skipped.
 - `--dry-run`: check the inputs and show what would be written, without

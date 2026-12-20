@@ -80,10 +80,12 @@ Source modules in `src/invert_film_scans/`:
   group (phase correlation plus upsampled cross-power, after Guizar-Sicairos
   et al.) and averages the ones that line up.
 - **icc.py**: `IccProfile`. Builds an Adobe RGB (1998) compatible matrix/TRC
-  profile, so we don't ship Adobe's file.
+  profile, so we don't ship Adobe's file. `CameraProfile`: the camera matrix
+  as an A2B0 table, since camera (1, 1, 1) isn't white and ColorSync rescales
+  matrix/TRC colorants that don't sum to D50.
 - **tiffwriter.py**: `TiffWriter`. 16-bit deflate TIFF with an ICC profile:
-  Adobe RGB compatible for positives; for averaged negatives, a linear profile
-  from the camera's color matrix (`IccProfile.linear_camera`).
+  Adobe RGB compatible for positives; for averaged negatives, a linear
+  `CameraProfile` from the camera's color matrix (`IccProfile.linear_camera`).
 - **exiftool.py**: `ExifTool`. Copies all tags from the raw file except the
   ICC profile; reads capture times (with sub-seconds) for grouping.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
