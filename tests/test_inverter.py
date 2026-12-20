@@ -196,6 +196,41 @@ class TestInverter:
         assert result.black == pytest.approx([0.0, 0.0, 0.0])
         assert result.white == pytest.approx(own.white)
 
+    @staticmethod
+    def _faint(synthetic) -> np.ndarray:
+        """A badly underexposed frame: the picture is within 0.02 of base."""
+        fade = 10.0 ** (-0.02 * synthetic.scene)[..., None]
+        return np.where(
+            synthetic.holes[..., None], synthetic.blank, synthetic.blank * fade
+        ).astype(np.float32)
+
+    def test_faint_frame_has_no_picture(self, synthetic, flat):
+        with pytest.raises(Inverter.NoPictureError, match="no picture area"):
+            Inverter().invert(self._faint(synthetic), flat)
+        assert issubclass(Inverter.NoPictureError, Inverter.Error)
+
+    def test_flat_picture_has_no_picture(self, synthetic, flat):
+        # a picture area of one density: no range between black and white
+        neg = np.where(
+            synthetic.rebate[..., None] | synthetic.holes[..., None],
+            synthetic.negative,
+            synthetic.blank * 10.0**-0.5,
+        ).astype(np.float32)
+        neg[synthetic.gate] = synthetic.negative[synthetic.gate]
+        with pytest.raises(Inverter.NoPictureError):
+            Inverter().invert(neg, flat)
+
+    def test_given_endpoints_are_used(self, synthetic, flat):
+        black = np.array([0.0, 0.0, 0.0])
+        white = np.array([0.5, 0.7, 0.9])
+        result = Inverter().invert(self._faint(synthetic), flat, endpoints=(black, white))
+        assert result.black == pytest.approx(black)
+        assert result.white == pytest.approx(white)
+        # the picture is at most 0.02 above base, so with black at base it
+        # stays near black
+        assert result.positive[_interior(synthetic)].max() < 0.1
+        assert result.positive.max() <= 1.0
+
     def test_rejects_bad_percentiles(self):
         with pytest.raises(Inverter.Error):
             Inverter(black_percentile=60, white_percentile=40)

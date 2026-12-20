@@ -67,6 +67,7 @@ class App:
         logging.basicConfig(level=level, format="%(levelname)s: %(message)s")
         self.log = logging.getLogger("invert_film_scans")
         self.log.setLevel(level)
+        self._reference_whites: list[np.ndarray] = []  # from --white-from
 
     # ------------------------------------------------------------------
     # command line
@@ -253,17 +254,54 @@ class App:
             self._negative_writer = TiffWriter(profile.to_bytes())
         status = 0
         whites: list[tuple[pathlib.Path, np.ndarray]] = []
+        no_picture: list[tuple[Job, Inverter.NoPictureError]] = []
         for frames, dst in jobs:
             try:
                 white = self._process_group(
                     frames, dst, loader, flat, inverter, writer, exiftool, balance
                 )
+            except Inverter.NoPictureError as e:
+                no_picture.append(((frames, dst), e))
+                continue
             except (RawLoader.Error, Inverter.Error, ExifTool.Error, OSError) as e:
                 self.log.error("%s: %s", frames[0], e)
                 status = 1
                 continue
             if white is not None:
                 whites.append((frames[0], white))
+        # A frame with no picture gets black at base and white from the
+        # --white-from frames, or else from the rest of the run, so that
+        # every negative has a positive.
+        if self._reference_whites:
+            refs = self._reference_whites
+            n = len(refs)
+            source = f"the {n} --white-from frame{'s' if n > 1 else ''}"
+        else:
+            refs = [w for _, w in whites]
+            source = f"{len(refs)} other frame{'s' if len(refs) > 1 else ''}"
+        if no_picture and not refs:
+            for (frames, _), e in no_picture:
+                self.log.error("%s: %s", frames[0], e)
+            status = 1
+        elif no_picture:
+            white = np.median(refs, axis=0)
+            for (frames, dst), e in no_picture:
+                self.log.warning(
+                    "%s: %s; inverted with black at base and white %s, "
+                    "the median white point of %s",
+                    frames[0],
+                    e,
+                    self._fmt(white),
+                    source,
+                )
+                try:
+                    self._process_group(
+                        frames, dst, loader, flat, inverter, writer, exiftool, balance,
+                        endpoints=(np.zeros(3), white),
+                    )  # fmt: skip
+                except (RawLoader.Error, Inverter.Error, ExifTool.Error, OSError) as e2:
+                    self.log.error("%s: %s", frames[0], e2)
+                    status = 1
         if balance is None:
             for i in self._white_outliers([w for _, w in whites]):
                 src, w = whites[i]
@@ -312,6 +350,7 @@ class App:
             except (RawLoader.Error, Inverter.Error) as e:
                 raise self.Error(f"--white-from {path}: {e}") from e
             logs.append(np.log(result.white / result.white[1]))
+            self._reference_whites.append(result.white)
         balance = np.exp(np.mean(logs, axis=0))
         print(
             f"white balance from {len(logs)} frames: "
@@ -417,6 +456,7 @@ class App:
         writer: TiffWriter,
         exiftool: ExifTool,
         balance: np.ndarray | None,
+        endpoints: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> np.ndarray | None:
         """Average a group of captures and invert it; return the white point.
 
@@ -431,7 +471,9 @@ class App:
                     f"{src}: {stack.last_reason} of its group, {frames[0].name}; "
                     "check the captures, or adjust --group-gap"
                 )
-        return self._finish(stack, frames, dst, flat_field, inverter, writer, exiftool, balance)
+        return self._finish(
+            stack, frames, dst, flat_field, inverter, writer, exiftool, balance, endpoints
+        )
 
     def _finish(
         self,
@@ -443,6 +485,7 @@ class App:
         writer: TiffWriter,
         exiftool: ExifTool,
         balance: np.ndarray | None,
+        endpoints: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> np.ndarray | None:
         negative = stack.mean()
         del stack
@@ -457,7 +500,9 @@ class App:
         if not self._needed(dst):
             return None
         flat = flat_field.evaluate(negative.shape[:2])
-        result = inverter.invert(negative, flat, balance, bool(self.args.black_at_base))
+        result = inverter.invert(
+            negative, flat, balance, bool(self.args.black_at_base), endpoints
+        )
         del negative, flat
         dst.parent.mkdir(parents=True, exist_ok=True)
         writer.write(dst, result.positive)

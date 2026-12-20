@@ -248,6 +248,15 @@ and goes on to the next. It finds the rebate as the clearest film in the
 frame, so it can't tell rebate from an even shadow along an edge that is as
 clear as the base.
 
+If a frame has no picture to read black and white points from (a badly
+underexposed frame, almost clear base), the program still writes a positive,
+so that every negative has one: black at the base, and white the median white
+point of the `--white-from` frames if given, else of the run's other frames.
+It warns, and decodes the frame again after the others. With no other frame
+to take white from, it reports an error and writes no output for the frame.
+To re-run such a frame alone from `neg/`, give `--white-from` and a
+neighboring frame.
+
 The program also warns if the blank frame's brightest film area is within 5%
 of clipping in any channel.
 
@@ -280,7 +289,8 @@ invert-film-scans -b rw2/FIRST_BLANK.RW2 --group-size 8 \
 ```
 
 Leave the last blank off the list of negatives: a blank has no picture, so it
-fails as a negative.
+would be written as an almost black positive (with a warning), or, with
+`--group-size`, leave a group short.
 
 Then:
 
