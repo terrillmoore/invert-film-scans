@@ -322,9 +322,11 @@ uv run --project ~/sandbox/invert-film-scans \
   sprocket holes, from an averaged negative written by `--negative-dir`.
   Use a frame of even sky. For each row of holes, it folds the density in a
   band of rows on the hole pitch; `--rows NEAR:FAR` sets the band, counted
-  into the picture from the holes' inner edge (default 100:700). Denser in
-  line with the holes (phase 0) means surge marks from too much agitation;
-  thinner means bromide drag from too little.
+  into the picture from the holes' inner edge (default 100:700). Only the
+  picture's columns count, not the gate or the clear film between frames,
+  which fall at the same phase on every frame; the report gives the columns
+  used. Denser in line with the holes (phase 0) means surge marks from too
+  much agitation; thinner means bromide drag from too little.
 
 ## How it works
 

@@ -23,9 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 import tifffile
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import binary_dilation, label, uniform_filter1d
 
 from invert_film_scans.flatfield import FlatField
+from invert_film_scans.inverter import Inverter
 from invert_film_scans.rawloader import RawLoader
 
 
@@ -35,6 +36,7 @@ class SideResult:
     holes: int
     pitch: float  # pixels between hole centers
     hole_width: float  # pixels
+    columns: tuple[int, int]  # the picture's columns, first and past the last
     residual: np.ndarray  # (PHASES, 3) density change R/G/B at each phase
 
 
@@ -48,6 +50,13 @@ class SurgeMarks:
     position relative to the nearest hole (phase 0 = hole center). Positive at phase
     0 means denser in line with the holes, as surge marks are; bromide drag
     leaves the reverse.
+
+    Only the picture's columns count. The gate at each end, and the clear
+    film between frames, sit at the same phase on every frame of a camera
+    that advances a whole number of holes; their step in density would
+    otherwise show as a streak. The running mean is taken over the picture
+    alone, and the fold stays half a pitch inside it. On blank film, the
+    clear film between the gates is the picture.
     """
 
     CLIPPED = 0.98  # any channel at or above this: a sprocket hole
@@ -82,6 +91,37 @@ class SurgeMarks:
             return slice(hole_rows.stop + near, hole_rows.stop + far)
         return slice(max(0, hole_rows.start - far), max(0, hole_rows.start - near))
 
+    def _picture_columns(self, profile: np.ndarray) -> tuple[int, int] | None:
+        """Return the band's picture columns, less a margin at each end.
+
+        Gate (nearly opaque) and clear film (at base) that reach the ends of
+        the band are not picture, as in Inverter._picture_mask; their edges
+        are soft, so the picture loses a margin at each end.
+        """
+        mean = profile.mean(-1)
+        w = len(mean)
+        gate = mean >= Inverter.GATE_DENSITY
+        keep = ~self._reaches_ends(gate | (mean <= Inverter.BASE_DENSITY))
+        if not keep.any():  # blank film
+            keep = ~self._reaches_ends(gate)
+        if not keep.any():
+            return None
+        labels, _ = label(keep)
+        longest = 1 + int(np.argmax(np.bincount(labels.ravel())[1:]))
+        found = np.flatnonzero(labels == longest)
+        margin = max(2, round(Inverter.EDGE_MARGIN * w))
+        first, stop = int(found[0]) + margin, int(found[-1]) + 1 - margin
+        return (first, stop) if stop > first else None
+
+    @staticmethod
+    def _reaches_ends(odd: np.ndarray) -> np.ndarray:
+        """Return the runs of odd columns that reach either end, or nearly."""
+        bridge = max(2, round(Inverter.EDGE_BRIDGE * len(odd)))
+        labels, _ = label(binary_dilation(odd, iterations=bridge))
+        labels[~odd] = 0
+        ends = {int(labels[0]), int(labels[-1])} - {0}
+        return np.isin(labels, list(ends))
+
     def measure(self, side: str) -> SideResult | None:
         """Fold the density near one row of holes; None if no holes."""
         hole_rows = self._hole_rows(side)
@@ -100,23 +140,32 @@ class SurgeMarks:
         pitch = float(np.median(np.diff(centers)))
 
         profile = self.density[self._measure_rows(side, hole_rows)].mean(0)  # (w, 3)
-        residual = profile - uniform_filter1d(profile, round(pitch), axis=0, mode="nearest")
-        x = np.arange(int(centers[0]), int(centers[-1]))
+        columns = self._picture_columns(profile)
+        if columns is None:
+            return None
+        first, stop = columns
+        half = round(pitch / 2)
+        if stop - first - 2 * half < pitch:
+            return None  # too narrow to fold
+        picture = profile[first:stop]
+        residual = picture - uniform_filter1d(picture, round(pitch), axis=0, mode="nearest")
+        x = np.arange(first + half, stop - half)
         phase = ((x - centers[0]) / pitch + 0.5 / self.PHASES) % 1
         index = np.minimum((phase * self.PHASES).astype(int), self.PHASES - 1)
-        folded = np.array([residual[x[index == k]].mean(0) for k in range(self.PHASES)])
-        return SideResult(side, n, pitch, float(np.median(ends - starts)), folded)
+        folded = np.array([residual[x[index == k] - first].mean(0) for k in range(self.PHASES)])
+        return SideResult(side, n, pitch, float(np.median(ends - starts)), columns, folded)
 
     def report(self) -> list[str]:
         lines = []
         for side in ("top", "bottom"):
             result = self.measure(side)
             if result is None:
-                lines.append(f"{side}: no sprocket holes found")
+                lines.append(f"{side}: no sprocket holes, or no picture to fold")
                 continue
             lines.append(
                 f"{side}: {result.holes} holes, pitch {result.pitch:.1f} px, "
-                f"hole width {result.hole_width:.1f} px"
+                f"hole width {result.hole_width:.1f} px, "
+                f"picture columns {result.columns[0]}:{result.columns[1]}"
             )
             lines.append("  phase (0 = hole center)  density change R/G/B x1000")
             for k, row in enumerate(result.residual):
