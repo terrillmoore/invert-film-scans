@@ -218,6 +218,42 @@ class TestRegistration:
         assert dy == pytest.approx(0.6, abs=0.07)
         assert dx == pytest.approx(0.0, abs=0.07)
 
+    def test_fourier_refuses_shift_over_its_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier")
+        assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 2.3, 0.0))
+        assert "moved" in stack.last_reason
+
+    def test_max_shift_raises_the_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier", max_shift=3.0)
+        assert stack.add(_shifted(_noisy(synthetic.negative, 2), 2.3, 0.0))
+
+    def test_max_shift_lowers_the_limit(self, synthetic):
+        a = _noisy(synthetic.negative, 1)
+        stack = FrameStack(a, register="fourier", max_shift=0.5)
+        assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 0.8, 0.0))
+
+    def test_max_shift_must_be_positive(self, synthetic):
+        with pytest.raises(FrameStack.Error):
+            FrameStack(synthetic.negative, max_shift=0.0)
+
+    def test_wrapped_strip_left_out_of_mean(self):
+        # In the second capture the film moved 10.4 px up and 6.3 px right.
+        # Shifted back down and left, its top rows and right columns hold
+        # film from the opposite edges; those pixels must not enter the mean.
+        big = _texture(3, contrast=0.3, n=600)
+        moved = _shifted(big, -10.4, 6.3)
+        first, second = big[40:-40, 40:-40], moved[40:-40, 40:-40]
+        stack = FrameStack(first, register="fourier", max_shift=12.0)
+        assert stack.add(second)
+        mean = stack.mean()
+        np.testing.assert_array_equal(mean[:11], first[:11])  # wrapped rows
+        np.testing.assert_array_equal(mean[:, -7:], first[:, -7:])  # wrapped columns
+        inner = (slice(16, -4), slice(4, -12))
+        err = np.abs(mean - first)[inner].max()
+        assert err < 0.02 * first[inner].mean()
+
     def test_plain_accepts_shift_below_its_limit(self, synthetic):
         a = _noisy(synthetic.negative, 1)
         stack = FrameStack(a, register="plain")

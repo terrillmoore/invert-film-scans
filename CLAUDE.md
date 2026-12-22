@@ -78,7 +78,8 @@ Source modules in `src/invert_film_scans/`:
   (`--group-size`).
 - **stack.py**: `FrameStack`. Checks each capture against the first of its
   group (phase correlation plus upsampled cross-power, after Guizar-Sicairos
-  et al.) and averages the ones that line up.
+  et al.) and averages the ones that line up, each pixel over the captures
+  that hold film there (not the strip a shift wraps round the edges).
 - **icc.py**: `IccProfile`. Builds an Adobe RGB (1998) compatible matrix/TRC
   profile, so we don't ship Adobe's file. `CameraProfile`: the camera matrix
   as an A2B0 table, since camera (1, 1, 1) isn't white and ColorSync rescales

@@ -53,6 +53,7 @@ class TestOptions:
         assert a.negative_dir is None
         assert a.white_from == []
         assert a.register == "fourier"
+        assert a.max_shift is None
         for name in BOOLEANS:
             assert getattr(a, name) is False
 
@@ -74,6 +75,12 @@ class TestOptions:
         assert App(["--register", "plain"]).args.register == "plain"
         with pytest.raises(SystemExit):
             App(["--register", "bilinear"])
+
+    def test_max_shift(self, capsys):
+        assert App(["--max-shift", "12"]).args.max_shift == 12.0
+        for bad in ("0", "-1", "x"):
+            with pytest.raises(SystemExit):
+                App(["--max-shift", bad])
 
     @pytest.mark.parametrize("name", BOOLEANS)
     def test_boolean_forms(self, name):
@@ -435,6 +442,21 @@ class TestRun:
         with pytest.raises(App.Error, match="m2.RW2.*moved"):
             _run(tmp_path, *[str(tmp_path / n) for n, _ in frames])
         assert not list(tmp_path.glob("*_inv.tif"))
+
+    def test_max_shift_lets_moved_frame_in(self, tmp_path, captures, synthetic, capsys):
+        moved = np.roll(synthetic.negative, 3, axis=0)
+        frames = [("m0.RW2", None), ("m1.RW2", None), ("m2.RW2", moved), ("m3.RW2", moved)]
+        _burst(captures, synthetic, tmp_path, frames)
+        paths = [str(tmp_path / n) for n, _ in frames]
+        assert _run(tmp_path, "--max-shift", "4", *paths) == 0
+        assert "4 frames" in capsys.readouterr().out
+
+    def test_moved_frame_error_names_max_shift(self, tmp_path, captures, synthetic):
+        moved = np.roll(synthetic.negative, 3, axis=0)
+        frames = [("m0.RW2", None), ("m1.RW2", moved)]
+        _burst(captures, synthetic, tmp_path, frames)
+        with pytest.raises(App.Error, match="--max-shift"):
+            _run(tmp_path, *[str(tmp_path / n) for n, _ in frames])
 
     def test_registers_small_shift(self, tmp_path, captures, synthetic, capsys):
         moved = np.roll(synthetic.negative, 1, axis=0)

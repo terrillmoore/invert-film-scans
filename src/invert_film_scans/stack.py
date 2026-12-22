@@ -41,9 +41,14 @@ class FrameStack:
     each frame is first shifted onto the first by the measured sub-pixel
     shift, using a phase ramp on its Fourier transform; that keeps all
     detail up to Nyquist (bilinear resampling would lose more than the
-    shift does), but wraps a strip of up to MAX_REGISTER pixels around
-    the edges and can ring at hard edges. Frames that moved more than
-    MAX_REGISTER pixels are refused.
+    shift does), but wraps a strip around the edges and can ring at hard
+    edges. The wrapped strip, and WRAP_MARGIN pixels beyond it where the
+    wrap rings, are left out of the mean: each pixel is averaged over the
+    frames that hold real film there, and the first frame holds it
+    everywhere. Frames that moved more than MAX_REGISTER pixels are
+    refused.
+
+    max_shift, if given, replaces MAX_SHIFT or MAX_REGISTER.
     """
 
     class Error(Exception):
@@ -52,15 +57,25 @@ class FrameStack:
     MODES = ("fourier", "plain")
     MAX_SHIFT = 1.0  # pixels, plain
     MAX_REGISTER = 2.0  # pixels, fourier
+    WRAP_MARGIN = 2  # pixels past a wrapped strip also left out (ringing)
     MIN_PEAK = 30.0  # correlation peak / surface noise below this: not the same picture
     PEAK_EXCLUDE = 5  # pixels around the peak left out of the surface noise
     REGION = 1024  # compare a central square at most this size
 
-    def __init__(self, first: np.ndarray, register: str = "plain") -> None:
+    def __init__(
+        self, first: np.ndarray, register: str = "plain", max_shift: float | None = None
+    ) -> None:
         if register not in self.MODES:
             raise self.Error(f"unknown registration {register!r}; use one of {self.MODES}")
+        if max_shift is not None and max_shift <= 0:
+            raise self.Error(f"max_shift must be above 0, not {max_shift}")
         self.register = register
+        if max_shift is not None:
+            self.limit = float(max_shift)
+        else:
+            self.limit = self.MAX_REGISTER if register == "fourier" else self.MAX_SHIFT
         self._sum = first.astype(np.float32)
+        self._count = np.ones(first.shape[:2], dtype=np.float32)
         self._ref = self._signature(first)
         self.count = 1
         self.shifts: list[tuple[float, float]] = [(0.0, 0.0)]
@@ -147,17 +162,39 @@ class FrameStack:
                 f"the noise; same picture needs {self.MIN_PEAK:.0f})"
             )
             return False
-        limit = self.MAX_REGISTER if self.register == "fourier" else self.MAX_SHIFT
-        if max(abs(dy), abs(dx)) > limit:
+        if max(abs(dy), abs(dx)) > self.limit:
             self.last_reason = f"moved {dy:+.1f}, {dx:+.1f} pixels from the first frame"
             return False
         if self.register == "fourier":
             img = self.fourier_shift(img, -dy, -dx)
-        self._sum += img
+            valid = self._unwrapped(img.shape[:2], -dy, -dx)
+            self._sum[valid] += img[valid]
+            self._count[valid] += 1
+        else:
+            self._sum += img
+            self._count += 1
         self.count += 1
         self.shifts.append((dy, dx))
         self.last_reason = ""
         return True
+
+    @classmethod
+    def _unwrapped(cls, shape: tuple[int, int], dy: float, dx: float) -> np.ndarray:
+        """Return the pixels that hold real film after a move by (dy, dx).
+
+        A move down by dy brings the bottom rows round to the top; those
+        rows, and WRAP_MARGIN more, are not real film. Likewise for the
+        other edges. A zero move wraps nothing.
+        """
+        valid = np.ones(shape, dtype=bool)
+        for axis, d in ((0, dy), (1, dx)):
+            n = int(np.ceil(abs(d))) + cls.WRAP_MARGIN if d else 0
+            if n == 0:
+                continue
+            edge = slice(0, n) if d > 0 else slice(shape[axis] - n, shape[axis])
+            index = (edge, slice(None)) if axis == 0 else (slice(None), edge)
+            valid[index] = False
+        return valid
 
     @staticmethod
     def fourier_shift(img: np.ndarray, dy: float, dx: float) -> np.ndarray:
@@ -175,4 +212,4 @@ class FrameStack:
         return out
 
     def mean(self) -> np.ndarray:
-        return self._sum / np.float32(self.count)
+        return self._sum / self._count[..., None]
