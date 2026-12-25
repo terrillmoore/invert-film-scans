@@ -60,6 +60,7 @@ class FrameStack:
     WRAP_MARGIN = 2  # pixels past a wrapped strip also left out (ringing)
     MIN_PEAK = 30.0  # correlation peak / surface noise below this: not the same picture
     PEAK_EXCLUDE = 5  # pixels around the peak left out of the surface noise
+    MAX_RECENTER = 20  # moves of the fine search (0.75 pixel each at most)
     REGION = 1024  # compare a central square at most this size
 
     def __init__(
@@ -115,7 +116,10 @@ class FrameStack:
         """Return (dy, dx, peak): the shift of sig relative to ref.
 
         Phase correlation finds the whole-pixel peak; the cross-power,
-        upsampled 20 times around it, refines it to about 0.05 pixel.
+        upsampled 20 times around it, refines it to about 0.05 pixel. The
+        fine search covers 0.75 pixel each way, and moves on while its
+        best point is on its border: a pattern fixed on the sensor can put
+        the whole-pixel peak a pixel or more from the film's shift.
         `peak` is the height of the phase-correlation peak above the mean
         of the rest of the surface, in standard deviations of that rest.
         """
@@ -134,10 +138,16 @@ class FrameStack:
         factor = 20
         size = int(np.ceil(factor * 1.5))
         center = np.trunc(size / 2.0)
-        offsets = center - peak * factor
-        fine = np.abs(np.conj(cls._upsampled_dft(np.conj(product), size, factor, tuple(offsets))))
-        fpeak = np.array(np.unravel_index(int(fine.argmax()), fine.shape), dtype=np.float64)
-        register = peak + (fpeak - center) / factor
+        register = peak
+        for _ in range(cls.MAX_RECENTER):
+            offsets = center - register * factor
+            fine = np.abs(
+                np.conj(cls._upsampled_dft(np.conj(product), size, factor, tuple(offsets)))
+            )
+            fpeak = np.array(np.unravel_index(int(fine.argmax()), fine.shape), dtype=np.float64)
+            register = register + (fpeak - center) / factor
+            if ((fpeak > 0) & (fpeak < size - 1)).all():
+                break
         return float(-register[0]), float(-register[1]), height
 
     @classmethod

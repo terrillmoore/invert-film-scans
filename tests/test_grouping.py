@@ -276,3 +276,29 @@ class TestRegistration:
         stack = FrameStack(a, register="fourier")
         assert not stack.add(_shifted(_noisy(synthetic.negative, 2), 3.0, 0.0))
         assert "moved" in stack.last_reason
+
+
+class TestMeasureShift:
+    def test_follows_film_past_a_fixed_pattern(self):
+        # A pattern fixed on the sensor puts the whole-pixel peak at zero;
+        # the film moved a full pixel.
+        rng = np.random.default_rng(3)
+        n = 512
+        f2 = np.add.outer(np.fft.fftfreq(n) ** 2, np.fft.fftfreq(n) ** 2)
+        film = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n))) * np.exp(-f2 / 0.08**2)).real
+        film *= 0.1 / film.std()
+        fixed = 0.004 * rng.standard_normal((n, n))
+
+        def capture(dy: int) -> np.ndarray:
+            g = 0.3 * np.exp(np.roll(film, dy, 0) + fixed)
+            return np.repeat(g[..., None], 3, axis=2)
+
+        a, b = capture(0), capture(-1)
+        product = np.fft.fft2(FrameStack._signature(a)) * np.conj(
+            np.fft.fft2(FrameStack._signature(b))
+        )
+        surface = np.fft.ifft2(product / np.abs(product)).real
+        assert surface.argmax() == 0  # the premise
+        dy, dx, _ = FrameStack.measure_shift(a, b)
+        assert dy == pytest.approx(-1.0, abs=0.07)
+        assert dx == pytest.approx(0.0, abs=0.07)
