@@ -45,7 +45,8 @@ as usual.
   `13.50`), and the program accepts that one version with a warning. Needed
   to copy metadata and to read capture times for grouping.
 - Raw files that LibRaw can read. Tested with Panasonic RW2 files from a
-  DMC-GX85.
+  DMC-GX85, and Sony ARW files, including four-shot pixel-shift sets, from an
+  ILCE-7RM4.
 
 To run from a clone:
 
@@ -118,6 +119,16 @@ DC light.
 - Eight captures per negative, triggered from the phone (Panasonic Image App,
   connected through the home network).
 
+With a Sony camera that has Pixel Shift Multi Shooting:
+
+- Choose 4 shots and the shortest interval. The program combines the four ARW
+  files itself; don't merge them first. It can't combine 16-shot sets.
+- On full frame, use a magnification of about 0.92 for 35 mm film. At 1:1 the
+  picture fills the sensor and leaves no rebate.
+- Don't touch the camera, film or table until the last shot is done. Movement
+  of more than 0.25 pixel, on the sensor, spoils the combination.
+- Shoot the blank as a pixel-shift set too, or as a single capture.
+
 To check a holder for tilt and bow, shoot a focus series on the dark (fogged)
 end of a leader: two frames at each of a dozen focus positions, stepped in one
 direction, exposed so the leader reaches at least 15% of full scale.
@@ -141,10 +152,18 @@ A negative can also be an averaged negative written by `--negative-dir`
 named `NAME_inv.tif`. This makes a re-run of one frame quick: only the blank
 is decoded.
 
+The four ARW files of a Sony pixel-shift set are combined into one
+full-color image, with no demosaicing. The program finds the sets from the
+camera's own tags (this needs exiftool), so the files can be in any order;
+the outputs are named after the first shot. A set counts as one capture for
+`--group-gap` and `--group-size`. If a set lacks a shot, or has 16, the
+program stops before it decodes anything.
+
 Options:
 
 - `-b FILE`, `--blank FILE`: raw capture of blank film from the same roll and
-  setup. Required.
+  setup. Required. For a pixel-shift set, name any one shot; the program
+  finds the others in the same directory.
 - `-o DIR`, `--output-dir DIR`: write the TIFFs here (created if needed).
   Default: next to each raw file.
 - `--suffix TEXT`: added to each output name. Default: `_inv`.
@@ -186,6 +205,9 @@ Options:
   of their group, in place of the limit for `--register` (2 pixels, or 1 with
   `plain`). For a setup that drifts during a group, such as a vertical copy
   stand.
+- `--ignore-pixel-shift`: treat the shots of a Sony pixel-shift set as
+  ordinary captures: each is demosaiced, and they are averaged only as
+  `--group-gap` or `--group-size` says.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
 - `--readme`: print this README and exit.
@@ -263,6 +285,19 @@ It warns, and decodes the frame again after the others. With no other frame
 to take white from, it reports an error and writes no output for the frame.
 To re-run such a frame alone from `neg/`, give `--white-from` and a
 neighboring frame.
+
+For a pixel-shift set, the program compares the four shots before it combines
+them (`-v` prints the figures):
+
+- **moved ... during the pixel-shift set**: the picture moved more than 0.25
+  pixel beyond the sensor's own steps. The program demosaiced the shots, lined
+  them up and averaged them, which is less sharp. A shot that was blurred by
+  the movement blurs the average too, so shoot the set again if you can. If
+  the picture moved more than 2 pixels (or `--max-shift`), the program reports
+  an error for that negative and goes on to the next.
+- **exposures differ too much**: one shot is at least 1.5 times as bright as
+  another. The program reports an error for that negative. Smaller
+  differences are corrected.
 
 The program also warns if the blank frame's brightest film area is within 5%
 of clipping in any channel.
@@ -343,7 +378,11 @@ uv run --project ~/sandbox/invert-film-scans \
    a color matrix mixes the channels before the log and distorts hues after
    inversion. Repeated captures of one negative are checked for movement
    (phase correlation, refined to about 0.05 pixel), shifted onto the first
-   capture, and averaged.
+   capture, and averaged. In a pixel-shift set, the sensor moves one pixel
+   between shots, so each point of the picture is read once in red, twice in
+   green and once in blue. The shots are scaled to the same level, because a
+   difference in exposure would print a pattern at the pixel pitch; then each
+   pixel takes its own four readings.
 2. A smooth surface (a degree-6 polynomial in the log of each channel) is
    fitted to the blank frame, leaving out the gate, sprocket holes and a margin
    around them.
@@ -373,12 +412,13 @@ Terry Moore
 
 ### Status
 
-2026-12-14: Version 0.5. Takes each frame's base from its own rebate; the
-blank frame supplies only the falloff. Groups captures by count
-(`--group-size`), writes the averaged negatives (`--negative-dir`) and takes
-them as input, warns about colored white points (`--white-from`), and can put
-black at the base (`--black-at-base`). Tested on Panasonic GX85 captures of
-35 mm C-41 film.
+2026-12-25: Version 0.6. Combines Sony four-shot pixel-shift sets. Takes
+each frame's base from its own rebate; the blank frame supplies only the
+falloff. Groups captures by count (`--group-size`), writes the averaged
+negatives (`--negative-dir`) and takes them as input, warns about colored
+white points (`--white-from`), and can put black at the base
+(`--black-at-base`). Tested on Panasonic GX85 captures of 35 mm C-41 film,
+and on Sony ILCE-7RM4 pixel-shift captures of larger film.
 
 ### License
 

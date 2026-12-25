@@ -30,6 +30,7 @@ from .flatfield import FlatField
 from .grouping import FrameGrouper
 from .icc import IccProfile
 from .inverter import Inverter
+from .pixelshift import PixelShift
 from .rawloader import RawLoader
 from .readme import ReadmeReader
 from .stack import FrameStack
@@ -48,6 +49,7 @@ class App:
     CLIP_WARNING = 0.95  # warn if the blank's film area reaches this level
     VARIATION_WARNING = 0.05  # warn if rebate varies more than this along an edge (stops)
     NEGATIVE_SUFFIX = "_neg"  # added to names of averaged negatives
+    PIXEL_SHIFT_SUFFIXES = (".arw",)  # raw files that can be shots of a set
     TIFF_SUFFIXES = (".tif", ".tiff")
     # warn when a frame's white R/G or B/G is this far from the run's median
     # (natural log; 0.15 is about 16%)
@@ -68,6 +70,9 @@ class App:
         self.log = logging.getLogger("invert_film_scans")
         self.log.setLevel(level)
         self._reference_whites: list[np.ndarray] = []  # from --white-from
+        # pixel-shift sets, by the path that stands for the set: the first
+        # shot, or --blank as given
+        self._sets: dict[pathlib.Path, list[pathlib.Path]] = {}
 
     # ------------------------------------------------------------------
     # command line
@@ -177,6 +182,13 @@ class App:
             help="accept captures that moved up to PX pixels from the first of their "
             "group, in place of the --register limit",
         )
+        p.add_argument(
+            "--ignore-pixel-shift",
+            action=argparse.BooleanOptionalAction,
+            default=off,
+            help="treat the shots of a Sony pixel-shift set as ordinary captures, "
+            "in place of combining them",
+        )
         p.add_argument("-v", "--verbose", action="count", default=0, help="more detail")
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         p.add_argument(
@@ -241,13 +253,14 @@ class App:
             for frames, dst in jobs:
                 neg = self._negative_path(frames[0])
                 also = f" and {neg}" if neg is not None else ""
-                print(f"{', '.join(f.name for f in frames)} -> {dst}{also}")
+                names = [s.name for f in frames for s in self._sets.get(f, [f])]
+                print(f"{', '.join(names)} -> {dst}{also}")
             return 0
 
         loader = RawLoader()
         try:
-            flat = FlatField.fit(loader.load(a.blank))
-        except (RawLoader.Error, FlatField.Error) as e:
+            flat = FlatField.fit(self._load(loader, a.blank))
+        except (RawLoader.Error, PixelShift.Error, FlatField.Error) as e:
             raise self.Error(f"blank frame {a.blank}: {e}") from e
         self._check_blank(flat)
         balance = self._white_balance(loader, flat, inverter) if a.white_from else None
@@ -270,7 +283,9 @@ class App:
             except Inverter.NoPictureError as e:
                 no_picture.append(((frames, dst), e))
                 continue
-            except (RawLoader.Error, Inverter.Error, ExifTool.Error, OSError) as e:
+            except (
+                RawLoader.Error, PixelShift.Error, Inverter.Error, ExifTool.Error, OSError,
+            ) as e:  # fmt: skip
                 self.log.error("%s: %s", frames[0], e)
                 status = 1
                 continue
@@ -306,7 +321,9 @@ class App:
                         frames, dst, loader, flat, inverter, writer, exiftool, balance,
                         endpoints=(np.zeros(3), white),
                     )  # fmt: skip
-                except (RawLoader.Error, Inverter.Error, ExifTool.Error, OSError) as e2:
+                except (
+                    RawLoader.Error, PixelShift.Error, Inverter.Error, ExifTool.Error, OSError,
+                ) as e2:  # fmt: skip
                     self.log.error("%s: %s", frames[0], e2)
                     status = 1
         if balance is None:
@@ -331,7 +348,9 @@ class App:
         return [int(i) for i in np.flatnonzero(off > cls.WHITE_OUTLIER)]
 
     def _load(self, loader: RawLoader, path: pathlib.Path) -> np.ndarray:
-        """Load a raw capture, or an averaged negative written by --negative-dir."""
+        """Load a raw capture, a pixel-shift set, or an averaged negative."""
+        if path in self._sets:
+            return self._load_set(loader, path)
         if not self._is_tiff(path):
             return loader.load(path)
         try:
@@ -341,6 +360,27 @@ class App:
         if data.dtype != np.uint16 or data.ndim != 3 or data.shape[2] != 3:
             raise self.Error(f"{path}: not a 16-bit RGB TIFF from --negative-dir")
         return data.astype(np.float32) / 65535.0
+
+    def _load_set(self, loader: RawLoader, path: pathlib.Path) -> np.ndarray:
+        """Combine the pixel-shift set that `path` stands for."""
+        shots = self._sets[path]
+        result = PixelShift(loader, self.args.max_shift).load(
+            shots, check_movement=path != self.args.blank
+        )
+        self.log.info(
+            "%s: pixel-shift set; shot levels %s, movement %.2f px",
+            shots[0],
+            "/".join(f"{v:.3f}" for v in result.levels),
+            result.moved,
+        )
+        if result.averaged:
+            self.log.warning(
+                "%s: the film or camera moved %.2f px during the pixel-shift set; "
+                "averaged the shots in place of combining them, which is less sharp",
+                shots[0],
+                result.moved,
+            )
+        return result.image
 
     def _is_tiff(self, path: pathlib.Path) -> bool:
         return path.suffix.lower() in self.TIFF_SUFFIXES
@@ -354,7 +394,7 @@ class App:
             try:
                 negative = self._load(loader, path)
                 result = inverter.invert(negative, flat_field.evaluate(negative.shape[:2]))
-            except (RawLoader.Error, Inverter.Error) as e:
+            except (RawLoader.Error, PixelShift.Error, Inverter.Error) as e:
                 raise self.Error(f"--white-from {path}: {e}") from e
             logs.append(np.log(result.white / result.white[1]))
             self._reference_whites.append(result.white)
@@ -403,6 +443,88 @@ class App:
     def _needed(self, path: pathlib.Path | None) -> bool:
         return path is not None and (self.args.overwrite or not path.exists())
 
+    def _find_sets(
+        self, negatives: list[pathlib.Path], exiftool: ExifTool
+    ) -> list[pathlib.Path]:
+        """Find the pixel-shift sets; return the negatives, one path per set.
+
+        The other shots of the blank's set are looked for next to it, and
+        left out of the negatives.
+        """
+
+        def candidates(paths: list[pathlib.Path]) -> list[pathlib.Path]:
+            return [p for p in paths if p.suffix.lower() in self.PIXEL_SHIFT_SUFFIXES]
+
+        blank = self.args.blank
+        raws = candidates(negatives)
+        if self.args.ignore_pixel_shift or not (raws or candidates([blank])):
+            return negatives
+        try:
+            places = exiftool.pixel_shift_shots(raws)
+            beside = {}
+            if blank in exiftool.pixel_shift_shots(candidates([blank])):
+                files = [p for p in sorted(blank.parent.iterdir()) if p.name != blank.name]
+                beside = exiftool.pixel_shift_shots([blank, *candidates(files)])
+        except ExifTool.Error as e:
+            raise self.Error(f"{e}; it finds pixel-shift sets; or use --ignore-pixel-shift") from e
+
+        blank_shots = set()
+        if beside:
+            group = beside[blank].group
+            members = {p: s for p, s in beside.items() if s.group == group}
+            self._sets[blank] = self._shots_in_order(members)
+            blank_shots = {p.resolve() for p in members}
+
+        groups: dict[str, dict[pathlib.Path, ExifTool.Shot]] = {}
+        for path, shot in places.items():
+            if path.resolve() not in blank_shots:
+                groups.setdefault(shot.group, {})[path] = shot
+        first = {}  # group -> the path that stands for it
+        for group, members in groups.items():
+            shots = self._shots_in_order(members)
+            first[group] = shots[0]
+            self._sets[shots[0]] = shots
+
+        def keep(path: pathlib.Path) -> bool:
+            shot = places.get(path)
+            return shot is None or first.get(shot.group) == path
+
+        return [p for p in negatives if keep(p)]
+
+    def _shots_in_order(
+        self, members: dict[pathlib.Path, ExifTool.Shot]
+    ) -> list[pathlib.Path]:
+        """Return the paths of one set in shot order, or raise Error."""
+        shots = sorted(members, key=lambda p: members[p].number)
+        count = members[shots[0]].count
+        need = len(PixelShift.STEPS)
+        hint = "or use --ignore-pixel-shift to treat the shots as ordinary captures"
+        if count != need:
+            raise self.Error(
+                f"{shots[0]}: a pixel-shift set of {count} shots; "
+                f"only sets of {need} can be combined; {hint}"
+            )
+        numbers = [members[p].number for p in shots]
+        if numbers != list(range(1, need + 1)):
+            text = ", ".join(str(n) for n in numbers)
+            raise self.Error(
+                f"{shots[0]}: incomplete pixel-shift set: need shots 1 to {need} "
+                f"once each, found {text}; {hint}"
+            )
+        return shots
+
+    def _describe(self, frames: list[pathlib.Path]) -> str:
+        """Name a group by its first capture, with what it was made from."""
+        n = len(frames)
+        shots = len(self._sets.get(frames[0], ()))
+        if shots:
+            made = f"{shots} shots" if n == 1 else f"{n} x {shots} shots"
+        elif n > 1:
+            made = f"{n} frames"
+        else:
+            return frames[0].name
+        return f"{frames[0].name} ({made})"
+
     def _plan(self, grouper: FrameGrouper, exiftool: ExifTool) -> list[Job]:
         a = self.args
         blank = a.blank.resolve()
@@ -412,6 +534,7 @@ class App:
                 self.log.info("%s: the blank frame; skipped", src)
             elif src not in negatives:
                 negatives.append(src)
+        negatives = self._find_sets(negatives, exiftool)
         averaged = [src for src in negatives if self._is_tiff(src)]
         negatives = [src for src in negatives if not self._is_tiff(src)]
         if not negatives:
@@ -518,9 +641,8 @@ class App:
         if not self.args.skip_metadata:
             exiftool.copy_metadata(src, dst)
 
-        name = src.name if len(members) == 1 else f"{src.name} ({len(members)} frames)"
         line = (
-            f"{name} -> {dst}: black {self._fmt(result.black)}, "
+            f"{self._describe(members)} -> {dst}: black {self._fmt(result.black)}, "
             f"white {self._fmt(result.white)}"
         )
         line += (

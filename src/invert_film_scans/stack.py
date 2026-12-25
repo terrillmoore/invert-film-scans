@@ -160,8 +160,12 @@ class FrameStack:
         return cls._shift(cls._signature(ref), cls._signature(img))
 
     # ------------------------------------------------------------------
-    def add(self, img: np.ndarray) -> bool:
-        """Add a frame if it lines up with the first; return whether it did."""
+    def add(self, img: np.ndarray, expected: tuple[float, float] = (0.0, 0.0)) -> bool:
+        """Add a frame if it lines up with the first; return whether it did.
+
+        `expected` is a shift made on purpose (the sensor's step in a
+        pixel-shift set); the limit applies to movement beyond it.
+        """
         if img.shape != self._sum.shape:
             self.last_reason = f"size {img.shape} differs from {self._sum.shape}"
             return False
@@ -172,8 +176,9 @@ class FrameStack:
                 f"the noise; same picture needs {self.MIN_PEAK:.0f})"
             )
             return False
-        if max(abs(dy), abs(dx)) > self.limit:
-            self.last_reason = f"moved {dy:+.1f}, {dx:+.1f} pixels from the first frame"
+        my, mx = dy - expected[0], dx - expected[1]
+        if max(abs(my), abs(mx)) > self.limit:
+            self.last_reason = f"moved {my:+.1f}, {mx:+.1f} pixels from the first frame"
             return False
         if self.register == "fourier":
             img = self.fourier_shift(img, -dy, -dx)

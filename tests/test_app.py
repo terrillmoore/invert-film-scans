@@ -34,7 +34,10 @@ GX85_XYZ_TO_CAMERA = np.array(
     [[0.7771, -0.302, -0.0629], [-0.4029, 1.195, 0.2345], [-0.0821, 0.1977, 0.6119]]
 )
 REAL_CHECK = ExifTool.check
-BOOLEANS = ["overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base"]
+BOOLEANS = [
+    "overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base",
+    "ignore_pixel_shift",
+]  # fmt: skip
 
 
 class TestOptions:
