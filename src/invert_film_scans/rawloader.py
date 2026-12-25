@@ -51,6 +51,9 @@ class RawLoader:
                     output_color=rawpy.ColorSpace.raw,
                     highlight_mode=rawpy.HighlightMode.Clip,
                     user_flip=0,
+                    # Otherwise LibRaw lowers the white level to the file's
+                    # own maximum when that is between 75% and 100% of white.
+                    adjust_maximum_thr=0.0,
                 )
         except (rawpy.LibRawError, OSError) as e:
             raise self.Error(f"{path}: can't decode raw file: {e}") from e
