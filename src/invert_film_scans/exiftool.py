@@ -33,8 +33,12 @@ class ExifTool:
     annotate-film-scans expects the camera's metadata on each scan (it
     moves the camera and capture time to the scanner and scan-date tags),
     so we copy everything from the raw file, unchanged, except the ICC
-    profile: the output's own profile must stay.
+    profile (the output's own profile must stay) and OWNER_TAGS. Those
+    name the camera's owner, who may not be the photographer;
+    annotate-film-scans writes the author.
     """
+
+    OWNER_TAGS = ("Artist", "Copyright", "OwnerName")
 
     class Error(Exception):
         """Raised when exiftool is missing, too old, or fails."""
@@ -175,7 +179,7 @@ class ExifTool:
         return out
 
     def copy_metadata(self, source: pathlib.Path, dest: pathlib.Path) -> None:
-        """Copy all tags from source to dest, keeping dest's ICC profile."""
+        """Copy the tags from source to dest, except the ICC profile and owner."""
         program = self.check()
         result = subprocess.run(
             [
@@ -187,6 +191,7 @@ class ExifTool:
                 str(source),
                 "-all:all",
                 "--ICC_Profile",
+                *[f"--{tag}" for tag in self.OWNER_TAGS],
                 str(dest),
             ],
             capture_output=True,

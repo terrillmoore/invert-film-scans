@@ -32,7 +32,9 @@ show some clear rebate.
 
 The output files carry the camera's metadata, copied from the raw file, so
 annotate-film-scans can move the camera and capture time to the scanner tags
-as usual.
+as usual. The names that a camera can be set to write as artist, copyright and
+owner are left out: the camera may be borrowed, and annotate-film-scans writes
+the author.
 
 ## Prerequisites
 

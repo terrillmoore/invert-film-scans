@@ -159,6 +159,23 @@ class TestExifTool:
             assert bytes(t.pages[0].tags[34675].value) == icc
 
     @needs_exiftool
+    def test_leaves_out_the_camera_owner(self, tmp_path):
+        src, dst = tmp_path / "src.tif", tmp_path / "dst.tif"
+        for p in (src, dst):
+            tifffile.imwrite(p, np.zeros((2, 2, 3), np.uint16), photometric="rgb")
+        subprocess.run(
+            ["exiftool", "-q", "-overwrite_original", "-EXIF:Artist=A. Lender",
+             "-EXIF:Copyright=A. Lender", "-EXIF:OwnerName=A. Lender", "-Model=X", str(src)],
+            check=True,
+        )  # fmt: skip
+        ExifTool().copy_metadata(src, dst)
+        out = subprocess.run(
+            ["exiftool", "-a", "-s", str(dst)], capture_output=True, text=True, check=True
+        ).stdout
+        assert "Model" in out
+        assert "Lender" not in out
+
+    @needs_exiftool
     def test_reads_capture_times(self, tmp_path):
         import datetime as dt
 
