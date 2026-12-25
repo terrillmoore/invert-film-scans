@@ -139,6 +139,38 @@ class TestLoad:
         assert result.moved == pytest.approx(0.6, abs=0.1)
         assert loader.demosaiced == PATHS
 
+    def test_all_sharp_shots_are_averaged(self):
+        drift = ((0, 0), (0, 0), (0, 0), (0.6, -0.5))
+        result, _ = _load(_shots(_scene(), drift=drift))
+        assert result.left_out == []
+
+    @pytest.mark.parametrize("blurred", [0, 1, 3])
+    def test_blurred_shot_is_left_out_of_the_average(self, blurred):
+        scene = _scene()
+        shots = _shots(scene)
+        drift = [(0, 0)] * 4
+        drift[blurred] = (0.6, 0)
+        soft = gaussian_filter(scene, (2, 2, 0), mode="wrap")
+        shots[blurred] = _shots(soft, drift=drift)[blurred]
+        result, loader = _load(shots)
+        assert result.averaged
+        assert result.left_out == [blurred + 1]
+        kept = [i for i in range(4) if i != blurred]
+        assert loader.demosaiced == [PATHS[i] for i in kept]
+        # as sharp as the shots that were kept
+        clean = _Loader(dict(zip(PATHS, _shots(scene), strict=True))).load(PATHS[kept[0]])
+        inner = (slice(8, -8), slice(8, -8), 1)
+        assert result.image[inner].std() == pytest.approx(clean[inner].std(), rel=0.03)
+
+    def test_blurred_shot_that_moved_far_is_no_error(self):
+        scene = _scene()
+        shots = _shots(scene)
+        drift = ((0, 0), (0, 0), (0, 0), (4.0, 0))
+        soft = gaussian_filter(scene, (2, 2, 0), mode="wrap")
+        shots[3] = _shots(soft, drift=drift)[3]
+        result, _ = _load(shots)
+        assert result.left_out == [4]
+
     def test_step_does_not_count_against_the_limit(self):
         # shot 3 is 1.6 px from the first, but only 0.6 px of that is movement
         drift = ((0, 0), (0, 0), (-0.6, 0), (0, 0))
@@ -332,6 +364,15 @@ class TestRun:
         with caplog.at_level(logging.WARNING):
             _run(tmp_path, NEG)
         assert "averaged the shots in place of combining them" in caplog.text
+        assert "left out" not in caplog.text
+
+    def test_warning_names_the_shot_left_out(self, tmp_path, sets, monkeypatch, caplog):
+        moved = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.4, 0.0)]
+        monkeypatch.setattr(PixelShift, "residuals", lambda self, *args: moved)
+        monkeypatch.setattr(PixelShift, "detail", lambda self, *args: [1.0, 1.0, 0.9, 0.3])
+        with caplog.at_level(logging.WARNING):
+            _run(tmp_path, NEG)
+        assert "left out shot 4, which is blurred" in caplog.text
 
     def test_bad_set_is_reported_and_the_run_goes_on(self, tmp_path, sets, monkeypatch, caplog):
         def load(self, paths, *, check_movement=True):

@@ -291,10 +291,12 @@ them (`-v` prints the figures):
 
 - **moved ... during the pixel-shift set**: the picture moved more than 0.25
   pixel beyond the sensor's own steps. The program demosaiced the shots, lined
-  them up and averaged them, which is less sharp. A shot that was blurred by
-  the movement blurs the average too, so shoot the set again if you can. If
-  the picture moved more than 2 pixels (or `--max-shift`), the program reports
-  an error for that negative and goes on to the next.
+  them up and averaged them, which is less sharp, so shoot the set again if
+  you can. A shot that was blurred by the movement (it holds less than 70% of
+  the fine detail in the others) is left out of the average, and the warning
+  names it. If a shot that wasn't left out moved more than 2 pixels (or
+  `--max-shift`), the program reports an error for that negative and goes on
+  to the next.
 - **exposures differ too much**: one shot is at least 1.5 times as bright as
   another. The program reports an error for that negative. Smaller
   differences are corrected.

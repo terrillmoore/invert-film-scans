@@ -374,11 +374,13 @@ class App:
             result.moved,
         )
         if result.averaged:
+            left_out = "".join(f"; left out shot {n}, which is blurred" for n in result.left_out)
             self.log.warning(
                 "%s: the film or camera moved %.2f px during the pixel-shift set; "
-                "averaged the shots in place of combining them, which is less sharp",
+                "averaged the shots in place of combining them, which is less sharp%s",
                 shots[0],
                 result.moved,
+                left_out,
             )
         return result.image
 

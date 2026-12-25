@@ -42,6 +42,8 @@ class PixelShift:
     MAX_RESIDUAL pixels from the sensor's own step, the shots are
     demosaiced, lined up and averaged (FrameStack) in place of being
     combined. The average is less sharp, but free of false color at edges.
+    A shot that is blurred, because something moved during its exposure,
+    is left out of that average.
     """
 
     class Error(Exception):
@@ -55,6 +57,7 @@ class PixelShift:
         levels: list[float]  # each shot's exposure relative to the first
         residuals: list[tuple[float, float]] = field(default_factory=list)
         averaged: bool = False  # True if the shots moved too far to combine
+        left_out: list[int] = field(default_factory=list)  # blurred shots, from 1
 
         @property
         def moved(self) -> float:
@@ -67,6 +70,8 @@ class PixelShift:
     MAX_RESIDUAL = 0.25  # pixels
     MAX_LEVEL_RATIO = 1.5  # brightest shot / darkest; beyond this, a bad exposure
     CLIP_LEVEL = 0.999  # photosites at or above this fraction of white are clipped
+    MIN_DETAIL = 0.7  # a shot with less than this share of the detail is blurred
+    DETAIL_BAND = (0.05, 0.2)  # cycles per pixel; detail is compared here
     BLOCK = 16  # compare levels on blocks this many pixels square
     BLOCK_RANGE = (0.002, 0.9)  # block levels usable for that
     REGION = 1200  # measure movement on a central square this size
@@ -104,9 +109,12 @@ class PixelShift:
         residuals = self.residuals(mosaics, colors, paths) if check_movement else []
         result = self.Result(np.empty(0), levels, residuals)
         if result.moved > self.MAX_RESIDUAL:
+            detail = self.detail(mosaics, colors, residuals)
             del mosaics
-            result.image = self._average(paths)
+            kept = [i for i, share in enumerate(detail) if share >= self.MIN_DETAIL]
+            result.image = self._average(paths, kept)
             result.averaged = True
+            result.left_out = [i + 1 for i in range(len(paths)) if i not in kept]
         else:
             result.image = self.combine(mosaics, colors, levels)
         return result
@@ -160,6 +168,42 @@ class PixelShift:
         return out
 
     @classmethod
+    def detail(
+        cls,
+        mosaics: list[np.ndarray],
+        colors: np.ndarray,
+        residuals: list[tuple[float, float]],
+    ) -> list[float]:
+        """Return each shot's share of the picture's fine detail; 1.0 is sharp.
+
+        The shots are lined up, and the detail that each pair has in common
+        is measured by their cross-power; noise differs from shot to shot,
+        so it doesn't count. The pair with the most in common is taken as
+        sharp, and each other shot is compared with those two. In real
+        sets, blurred shots measure 0.1 to 0.4, and sharp ones 0.87 or more.
+        """
+        spectra = []
+        for mosaic, step, moved in zip(mosaics, cls.STEPS, residuals, strict=True):
+            green = np.log(np.clip(cls._green(mosaic, colors)[..., 1], 1e-4, None))
+            h, w = green.shape
+            green = (green - green.mean()) * np.outer(np.hanning(h), np.hanning(w))
+            fy, fx = np.fft.fftfreq(h)[:, None], np.fft.fftfreq(w)[None, :]
+            low, high = cls.DETAIL_BAND
+            band = (np.hypot(fy, fx) >= low) & (np.hypot(fy, fx) < high)
+            ramp = np.exp(2j * np.pi * (fy * (step[0] + moved[0]) + fx * (step[1] + moved[1])))
+            spectra.append((np.fft.fft2(green) * ramp)[band])
+        s = np.array(spectra)
+        common = (s @ s.conj().T).real
+        pairs = np.triu(common, 1)
+        a, b = np.unravel_index(int(pairs.argmax()), pairs.shape)
+        if pairs[a, b] <= 0:
+            return [1.0] * len(mosaics)  # no detail in common to judge by
+        return [
+            1.0 if i in (a, b) else float((common[i, a] + common[i, b]) / (2 * common[a, b]))
+            for i in range(len(mosaics))
+        ]
+
+    @classmethod
     def combine(
         cls, mosaics: list[np.ndarray], colors: np.ndarray, levels: list[float]
     ) -> np.ndarray:
@@ -186,10 +230,13 @@ class PixelShift:
         out[:, -1] = out[:, -2]
         return out
 
-    def _average(self, paths: list[pathlib.Path]) -> np.ndarray:
-        """Demosaic the shots, line them up, and return their mean."""
-        stack = FrameStack(self.loader.load(paths[0]), "fourier", self.max_shift)
-        for path, step in zip(paths[1:], self.STEPS[1:], strict=True):
-            if not stack.add(self.loader.load(path), step):
-                raise self.Error(f"{path}: {stack.last_reason} of its set, {paths[0].name}")
+    def _average(self, paths: list[pathlib.Path], kept: list[int]) -> np.ndarray:
+        """Demosaic the `kept` shots, line them up, and return their mean."""
+        first, *others = kept
+        y, x = self.STEPS[first]
+        stack = FrameStack(self.loader.load(paths[first]), "fourier", self.max_shift)
+        for i in others:
+            step = (self.STEPS[i][0] - y, self.STEPS[i][1] - x)
+            if not stack.add(self.loader.load(paths[i]), step):
+                raise self.Error(f"{paths[i]}: {stack.last_reason} of its set, {paths[first].name}")
         return stack.mean()
