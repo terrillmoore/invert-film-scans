@@ -189,6 +189,12 @@ class App:
             help="treat the shots of a Sony pixel-shift set as ordinary captures, "
             "in place of combining them",
         )
+        p.add_argument(
+            "--reverse",
+            action=argparse.BooleanOptionalAction,
+            default=off,
+            help="mirror the positives left to right, for film shot emulsion side up",
+        )
         p.add_argument("-v", "--verbose", action="count", default=0, help="more detail")
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         p.add_argument(
@@ -639,7 +645,8 @@ class App:
         )
         del negative, flat
         dst.parent.mkdir(parents=True, exist_ok=True)
-        writer.write(dst, result.positive)
+        positive = result.positive[:, ::-1] if self.args.reverse else result.positive
+        writer.write(dst, positive)
         if not self.args.skip_metadata:
             exiftool.copy_metadata(src, dst)
 
