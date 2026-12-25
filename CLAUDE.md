@@ -95,8 +95,8 @@ Source modules in `src/invert_film_scans/`:
   Adobe RGB compatible for positives; for averaged negatives, a linear
   `CameraProfile` from the camera's color matrix (`IccProfile.linear_camera`).
 - **exiftool.py**: `ExifTool`. Copies all tags from the raw file except the
-  ICC profile; reads capture times (with sub-seconds) for grouping, and each
-  file's place in a pixel-shift set.
+  ICC profile and the camera owner's name; reads capture times (with
+  sub-seconds) for grouping, and each file's place in a pixel-shift set.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
   wheel bundles README.md under `resources/`.
 

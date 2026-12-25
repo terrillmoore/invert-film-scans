@@ -19,7 +19,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "invert-film-scans"
-version = "0.6.1"
+version = "0.6.2"
 description = "Invert color negatives digitized with a digital camera"
 readme = "README.md"
 requires-python = ">=3.13"
