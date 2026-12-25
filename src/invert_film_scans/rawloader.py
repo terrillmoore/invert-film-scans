@@ -51,12 +51,43 @@ class RawLoader:
                     output_color=rawpy.ColorSpace.raw,
                     highlight_mode=rawpy.HighlightMode.Clip,
                     user_flip=0,
+                    # Otherwise LibRaw lowers the white level to the file's
+                    # own maximum when that is between 75% and 100% of white.
+                    adjust_maximum_thr=0.0,
                 )
         except (rawpy.LibRawError, OSError) as e:
             raise self.Error(f"{path}: can't decode raw file: {e}") from e
         out = rgb.astype(np.float32)
         out /= 65535.0
         return out
+
+    def load_mosaic(self, path: pathlib.Path) -> tuple[np.ndarray, np.ndarray]:
+        """Return the photosites as read, and their color pattern.
+
+        The first is H x W float32, 1.0 = white level, on the same scale as
+        load(). The second is the 2 x 2 pattern at its top left, with 0, 1,
+        2 for red, green, blue.
+        """
+        path = pathlib.Path(path)
+        if not path.is_file():
+            raise self.Error(f"{path}: file not found")
+        try:
+            with rawpy.imread(str(path)) as raw:
+                pattern = raw.raw_pattern
+                if pattern is None or pattern.shape != (2, 2) or raw.color_desc != b"RGBG":
+                    raise self.Error(f"{path}: not a raw file with a 2 x 2 RGB color pattern")
+                sites = np.array(raw.raw_colors_visible[:2, :2])  # 3 = the second green
+                black = np.array(raw.black_level_per_channel, dtype=np.float32)
+                white = float(raw.white_level)
+                out = raw.raw_image_visible.astype(np.float32)
+        except (rawpy.LibRawError, OSError) as e:
+            raise self.Error(f"{path}: can't decode raw file: {e}") from e
+        for i in range(2):
+            for j in range(2):
+                b = black[sites[i, j]]
+                out[i::2, j::2] = (out[i::2, j::2] - b) / (white - b)
+        np.clip(out, 0.0, 1.0, out=out)
+        return out, np.where(sites == 3, 1, sites)
 
     def xyz_to_camera(self, path: pathlib.Path) -> np.ndarray:
         """Return the camera's 3 x 3 matrix from XYZ (D65) to raw camera RGB."""

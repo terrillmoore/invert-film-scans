@@ -21,8 +21,10 @@ import json
 import logging
 import os
 import pathlib
+import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 
 
 class ExifTool:
@@ -36,6 +38,17 @@ class ExifTool:
 
     class Error(Exception):
         """Raised when exiftool is missing, too old, or fails."""
+
+    @dataclass(frozen=True)
+    class Shot:
+        """A raw file's place in a Sony pixel-shift set."""
+
+        group: str  # the same for each shot of a set
+        number: int  # 1 to count
+        count: int
+
+    # exiftool prints "Group 05221203, Shot 1/4 (0x2d7)"
+    _SHOT = re.compile(r"Group (\S+), Shot (\d+)/(\d+) \((\w+)\)")
 
     # Older versions have CVE-2026-151084.
     MIN_VERSION = decimal.Decimal("13.68")
@@ -133,6 +146,32 @@ class ExifTool:
             if sub.isdigit():
                 t += datetime.timedelta(seconds=int(sub) / 10 ** len(sub))
             out[path] = t
+        return out
+
+    def pixel_shift_shots(self, paths: list[pathlib.Path]) -> dict[pathlib.Path, Shot]:
+        """Return the place of each file that belongs to a pixel-shift set.
+
+        One exiftool run for all files. Other files are left out.
+        """
+        program = self.check()
+        if not paths:
+            return {}
+        result = subprocess.run(
+            [program, "-j", "-q", "-q", "-PixelShiftInfo", *[str(p) for p in paths]],
+            capture_output=True,
+            text=True,
+        )
+        try:
+            records = json.loads(result.stdout or "[]")
+        except json.JSONDecodeError as e:
+            raise self.Error(f"can't read exiftool output: {e}") from e
+        by_name = {str(p): p for p in paths}
+        out = {}
+        for rec in records:
+            path = by_name.get(rec.get("SourceFile", ""))
+            m = self._SHOT.fullmatch(str(rec.get("PixelShiftInfo", "")))
+            if path is not None and m:
+                out[path] = self.Shot(f"{m[1]} {m[4]}", int(m[2]), int(m[3]))
         return out
 
     def copy_metadata(self, source: pathlib.Path, dest: pathlib.Path) -> None:

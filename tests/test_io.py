@@ -76,6 +76,7 @@ class TestRawLoader:
         assert k["user_wb"] == [1, 1, 1, 1]
         assert k["output_color"] == rawpy.ColorSpace.raw
         assert k["user_flip"] == 0
+        assert k["adjust_maximum_thr"] == 0.0
 
     def test_reads_camera_matrix(self, monkeypatch, tmp_path):
         fake = _FakeRaw(np.zeros((1, 1, 3), np.uint16))
