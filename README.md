@@ -208,6 +208,10 @@ Options:
 - `--ignore-pixel-shift`: treat the shots of a Sony pixel-shift set as
   ordinary captures: each is demosaiced, and they are averaged only as
   `--group-gap` or `--group-size` says.
+- `--reverse`: mirror the positives left to right, for film shot with its
+  emulsion side toward the camera. It applies to every negative in the run.
+  Averaged negatives from `--negative-dir` stay as shot, so that the blank
+  still fits them; give `--reverse` again when you re-run from one.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
 - `--readme`: print this README and exit.

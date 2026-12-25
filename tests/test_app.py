@@ -36,7 +36,7 @@ GX85_XYZ_TO_CAMERA = np.array(
 REAL_CHECK = ExifTool.check
 BOOLEANS = [
     "overwrite", "dry_run", "skip_metadata", "readme", "raw", "black_at_base",
-    "ignore_pixel_shift",
+    "ignore_pixel_shift", "reverse",
 ]  # fmt: skip
 
 
@@ -335,6 +335,17 @@ class TestRun:
             icc = tif.pages[0].tags[34675].value
         assert b"camera RGB, linear" in icc
         assert "b0_neg.tif" in capsys.readouterr().out
+
+    def test_reverse_mirrors_only_the_positive(self, tmp_path, captures):
+        src = str(tmp_path / "neg1.RW2")
+        for name, extra in (("a", []), ("b", ["--reverse"])):
+            out = ["-o", str(tmp_path / name), "--negative-dir", str(tmp_path / f"{name}neg")]
+            assert _run(tmp_path, *out, *extra, src) == 0
+        plain, mirrored = (tifffile.imread(tmp_path / n / "neg1_inv.tif") for n in "ab")
+        assert not np.array_equal(plain, mirrored)
+        np.testing.assert_array_equal(mirrored, plain[:, ::-1])
+        plain, same = (tifffile.imread(tmp_path / f"{n}neg" / "neg1_neg.tif") for n in "ab")
+        np.testing.assert_array_equal(same, plain)
 
     def test_negative_dir_respects_overwrite(self, tmp_path, captures):
         neg = tmp_path / "neg"
