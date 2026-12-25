@@ -182,6 +182,10 @@ Options:
 - `--register MODE`: how averaged captures are lined up. `fourier` shifts
   each capture onto the first by the measured sub-pixel shift; `plain` adds
   them as they are. Default: `fourier`.
+- `--max-shift PX`: accept captures that moved up to PX pixels from the first
+  of their group, in place of the limit for `--register` (2 pixels, or 1 with
+  `plain`). For a setup that drifts during a group, such as a vertical copy
+  stand.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
 - `--readme`: print this README and exit.
@@ -210,16 +214,19 @@ invert-film-scans -b blank.RW2 --group-size 8 \
 
 Before a capture is added to an average, the program checks that it lines up
 with the first capture of its group. If the film moved more than 2 pixels
-(1 pixel with `--register plain`), or the capture shows a different picture,
-the program stops with an error naming the capture: either the grouping by
-time went wrong or something moved, and both need a look before the run
-goes on.
+(1 pixel with `--register plain`, or the limit set by `--max-shift`), or the
+capture shows a different picture, the program stops with an error naming the
+capture: either the grouping by time went wrong or something moved, and both
+need a look before the run goes on.
 
 With `--register fourier`, each capture is moved onto the first by a phase
 ramp on its Fourier transform. That keeps all detail up to the sensor's
 Nyquist frequency, where bilinear resampling would lose more than the shift
-does. Pixels shifted off one edge come back at the opposite edge, and hard
-edges such as clipped sprocket holes can ring by a pixel or two.
+does. Pixels shifted off one edge come back at the opposite edge; that
+strip, and two pixels beyond it, are left out of the average, so each pixel
+is averaged over the captures that held film there. Near an edge that
+moved, the average therefore has fewer captures and more noise. Hard edges
+such as clipped sprocket holes can ring by a pixel or two.
 <!-- invert-film-scans:usage:end -->
 
 ## What the messages mean

@@ -170,6 +170,13 @@ class App:
             f"(accepts up to {FrameStack.MAX_REGISTER:.0f} px); plain adds them as they are "
             f"(accepts up to {FrameStack.MAX_SHIFT:.0f} px) (default: fourier)",
         )
+        p.add_argument(
+            "--max-shift",
+            type=self._positive,
+            metavar="PX",
+            help="accept captures that moved up to PX pixels from the first of their "
+            "group, in place of the --register limit",
+        )
         p.add_argument("-v", "--verbose", action="count", default=0, help="more detail")
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         p.add_argument(
@@ -464,12 +471,14 @@ class App:
         it is another picture) stops the run: the grouping or the capture
         went wrong, and splitting the group would hide that.
         """
-        stack = FrameStack(self._load(loader, frames[0]), self.args.register)
+        stack = FrameStack(
+            self._load(loader, frames[0]), self.args.register, self.args.max_shift
+        )
         for src in frames[1:]:
             if not stack.add(self._load(loader, src)):
                 raise self.Error(
                     f"{src}: {stack.last_reason} of its group, {frames[0].name}; "
-                    "check the captures, or adjust --group-gap"
+                    "check the captures, or adjust --group-gap or --max-shift"
                 )
         return self._finish(
             stack, frames, dst, flat_field, inverter, writer, exiftool, balance, endpoints
@@ -527,6 +536,17 @@ class App:
             )
         print(line)
         return result.white
+
+    @staticmethod
+    def _positive(text: str) -> float:
+        """argparse type: a number above 0."""
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+        if not value > 0:
+            raise argparse.ArgumentTypeError(f"must be above 0, not {text}")
+        return value
 
     @staticmethod
     def _fmt(v: np.ndarray) -> str:
