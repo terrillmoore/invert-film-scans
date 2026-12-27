@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import logging
 import pathlib
 import sys
@@ -35,6 +37,7 @@ from .rawloader import RawLoader
 from .readme import ReadmeReader
 from .stack import FrameStack
 from .tiffwriter import TiffWriter
+from .workers import WorkerPool
 
 Job = tuple[list[pathlib.Path], pathlib.Path]  # frames to average, output path
 
@@ -67,7 +70,7 @@ class App:
         self.args = self._parse(self._argv)
         level = max(logging.DEBUG, logging.WARNING - 10 * (self.args.verbose or 0))
         logging.basicConfig(level=level, format="%(levelname)s: %(message)s")
-        self.log = logging.getLogger("invert_film_scans")
+        self.log = logging.getLogger(WorkerPool.LOGGER)
         self.log.setLevel(level)
         self._reference_whites: list[np.ndarray] = []  # from --white-from
         # pixel-shift sets, by the path that stands for the set: the first
@@ -195,6 +198,14 @@ class App:
             default=off,
             help="mirror the positives left to right, for film shot emulsion side up",
         )
+        p.add_argument(
+            "-j",
+            "--jobs",
+            type=self._count,
+            default=1,
+            metavar="N",
+            help="work on N negatives at once; each needs its own memory (default: 1)",
+        )
         p.add_argument("-v", "--verbose", action="count", default=0, help="more detail")
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         p.add_argument(
@@ -255,6 +266,8 @@ class App:
             jobs = self._plan(grouper, exiftool)
         except FrameGrouper.Error as e:
             raise self.Error(str(e)) from e
+        if a.jobs > 1:
+            self._check_distinct(jobs)
         if a.dry_run:
             for frames, dst in jobs:
                 neg = self._negative_path(frames[0])
@@ -281,22 +294,35 @@ class App:
         status = 0
         whites: list[tuple[pathlib.Path, np.ndarray]] = []
         no_picture: list[tuple[Job, Inverter.NoPictureError]] = []
-        for frames, dst in jobs:
-            try:
-                white = self._process_group(
-                    frames, dst, loader, flat, inverter, writer, exiftool, balance
-                )
-            except Inverter.NoPictureError as e:
-                no_picture.append(((frames, dst), e))
-                continue
-            except (
-                RawLoader.Error, PixelShift.Error, Inverter.Error, ExifTool.Error, OSError,
-            ) as e:  # fmt: skip
-                self.log.error("%s: %s", frames[0], e)
-                status = 1
-                continue
-            if white is not None:
-                whites.append((frames[0], white))
+        failures = (
+            RawLoader.Error, PixelShift.Error, Inverter.Error, ExifTool.Error, OSError,
+        )  # fmt: skip
+        pool = WorkerPool(a.jobs, self.log.level)
+        convert = functools.partial(
+            self._process_group,
+            loader=loader,
+            flat_field=flat,
+            inverter=inverter,
+            writer=writer,
+            exiftool=exiftool,
+            balance=balance,
+        )
+        try:
+            with contextlib.closing(pool.map(convert, jobs)) as outcomes:
+                for (frames, dst), outcome in zip(jobs, outcomes, strict=True):
+                    try:
+                        white = outcome.get()
+                    except Inverter.NoPictureError as e:
+                        no_picture.append(((frames, dst), e))
+                        continue
+                    except failures as e:
+                        self.log.error("%s: %s", frames[0], e)
+                        status = 1
+                        continue
+                    if white is not None:
+                        whites.append((frames[0], white))
+        except WorkerPool.Error as e:
+            raise self.Error(str(e)) from e
         # A frame with no picture gets black at base and white from the
         # --white-from frames, or else from the rest of the run, so that
         # every negative has a positive.
@@ -323,13 +349,8 @@ class App:
                     source,
                 )
                 try:
-                    self._process_group(
-                        frames, dst, loader, flat, inverter, writer, exiftool, balance,
-                        endpoints=(np.zeros(3), white),
-                    )  # fmt: skip
-                except (
-                    RawLoader.Error, PixelShift.Error, Inverter.Error, ExifTool.Error, OSError,
-                ) as e2:  # fmt: skip
+                    convert(frames, dst, endpoints=(np.zeros(3), white))
+                except failures as e2:
                     self.log.error("%s: %s", frames[0], e2)
                     status = 1
         if balance is None:
@@ -569,6 +590,19 @@ class App:
             jobs.append((frames, dst))
         return jobs
 
+    def _check_distinct(self, jobs: list[Job]) -> None:
+        """Refuse two negatives with one output: they'd be written at once."""
+        seen = set()
+        for frames, dst in jobs:
+            for path in (dst, self._negative_path(frames[0])):
+                if path is None:
+                    continue
+                if path.absolute() in seen:
+                    raise self.Error(
+                        f"{path}: the output of two negatives; use --jobs 1, or run them apart"
+                    )
+                seen.add(path.absolute())
+
     def _check_blank(self, flat: FlatField) -> None:
         peak = flat.peak_level()
         stops = flat.falloff_stops()
@@ -676,6 +710,17 @@ class App:
         except ValueError:
             raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
         if not value > 0:
+            raise argparse.ArgumentTypeError(f"must be above 0, not {text}")
+        return value
+
+    @staticmethod
+    def _count(text: str) -> int:
+        """argparse type: a whole number above 0."""
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+        if value < 1:
             raise argparse.ArgumentTypeError(f"must be above 0, not {text}")
         return value
 

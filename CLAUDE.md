@@ -49,6 +49,8 @@ pytest, in `tests/`. Write tests first (red/green).
 - **test_app.py**, **test_main.py**: options and end-to-end runs, with
   `RawLoader.load` replaced by synthetic captures.
 - **test_tools.py**: the scripts in `tools/`, loaded by path.
+- **test_workers.py**: `WorkerPool`, and `--jobs` in App with real processes.
+  They don't see monkeypatches, so these runs read TIFFs.
 - **test_real_files.py**: runs on real raw files when
   `INVERT_FILM_SCANS_TEST_BLANK` and `INVERT_FILM_SCANS_TEST_NEGATIVE` name
   them; skipped otherwise. Raw files are too big for the repository.
@@ -97,6 +99,9 @@ Source modules in `src/invert_film_scans/`:
 - **exiftool.py**: `ExifTool`. Copies all tags from the raw file except the
   ICC profile and the camera owner's name; reads capture times (with
   sub-seconds) for grouping, and each file's place in a pixel-shift set.
+- **workers.py**: `WorkerPool`. Runs `App._process_group` in `--jobs`
+  processes and repeats each task's output in task order. Not threads: the
+  Python steps hold the global lock, so threads were slower.
 - **readme.py**: `ReadmeReader`. Prints the README or a marked section; the
   wheel bundles README.md under `resources/`.
 

@@ -214,6 +214,10 @@ Options:
   emulsion side toward the camera. It applies to every negative in the run.
   Averaged negatives from `--negative-dir` stay as shot, so that the blank
   still fits them; give `--reverse` again when you re-run from one.
+- `-j N`, `--jobs N`: work on N negatives at once, each in its own process.
+  The files and messages are the same as with one, and the messages stay in
+  order. Each process needs its own memory: about 5.5 GB for 60-megapixel
+  captures. Default: 1.
 - `-v`, `--verbose`: more detail; repeat for more.
 - `--version`: print the version and exit.
 - `--readme`: print this README and exit.
@@ -245,7 +249,8 @@ with the first capture of its group. If the film moved more than 2 pixels
 (1 pixel with `--register plain`, or the limit set by `--max-shift`), or the
 capture shows a different picture, the program stops with an error naming the
 capture: either the grouping by time went wrong or something moved, and both
-need a look before the run goes on.
+need a look before the run goes on. With `--jobs`, it first finishes the
+negatives it had already started.
 
 With `--register fourier`, each capture is moved onto the first by a phase
 ramp on its Fourier transform. That keeps all detail up to the sensor's
